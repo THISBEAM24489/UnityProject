@@ -152,7 +152,9 @@ Shader "Survival/FogLit"
                     // Flat surfaces get the margin only when raised (wall and prop tops), so ground just
                     // outside a wall does not light up.
                     float facingEye = sideLen > 0.3 ? dot(n.xz / sideLen, toEye) : step(0.5, i.positionWS.y);
-                    half sight = SightAt(i.positionWS, smoothstep(-0.05, 0.1, facingEye));
+                    // Faces seen side-on (door jambs, wall ends) get almost no margin, so the outer half of
+                    // a jamb or wall end does not glow on the far side of a closed door or corner.
+                    half sight = SightAt(i.positionWS, max(smoothstep(0.5, 0.9, facingEye), 0.1 * step(0.0, facingEye)));
                     half f = max(sight, explored * _FogExplored);
 
                     // Never-seen and remembered areas share one look (grey, walls darker than floors);
