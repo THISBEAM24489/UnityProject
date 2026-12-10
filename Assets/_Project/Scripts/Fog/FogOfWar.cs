@@ -1,3 +1,4 @@
+using Survival.Player;
 using UnityEngine;
 
 namespace Survival.Fog
@@ -8,6 +9,9 @@ namespace Survival.Fog
     /// visible / explored / unseen and uploaded to a small texture that the Survival/FogLit
     /// shader samples by world XZ position.
     /// Low props (below eye height) do not block vision.
+    /// What counts as "in sight" is shaped like human vision: a main cone where the player faces,
+    /// dimmer peripheral edges with a shorter range, and a small all-round awareness circle.
+    /// Sprinting narrows the cone; aiming down sights narrows it further but extends its range.
     /// </summary>
     public class FogOfWar : MonoBehaviour
     {
@@ -18,8 +22,24 @@ namespace Survival.Fog
         public Vector2 worldSize = new Vector2(14f, 19f);
         [Min(0.05f)] public float cellSize = 0.2f;
 
-        [Header("Vision")]
+        [Header("Vision cone (degrees are the full angle)")]
+        public float coneAngle = 120f;
         public float viewRadius = 14f;
+        public float sprintConeAngle = 90f;
+        public float aimConeAngle = 60f;
+        public float aimViewRadius = 18f;
+        [Tooltip("Soft edge of the cones, in degrees.")]
+        public float coneSoftness = 8f;
+        [Tooltip("How fast the cone widens/narrows when sprinting or aiming starts and stops.")]
+        public float coneLerpSpeed = 6f;
+
+        [Header("Peripheral and close awareness")]
+        public float peripheralAngle = 180f;
+        public float peripheralRadius = 6f;
+        [Range(0f, 1f)] public float peripheralLevel = 0.6f;
+        public float awarenessRadius = 1.8f;
+
+        [Header("Rays")]
         [Range(32, 1440)] public int rayCount = 540;
         public float eyeHeight = 1.2f;
         [Tooltip("Extra distance past a ray hit that still counts as visible, so the near wall face and top are lit.")]
@@ -45,6 +65,8 @@ namespace Survival.Fog
         float[] _hit;
         int _w, _h;
         float _timer;
+        IsoPlayerController _controller;
+        float _curCone, _curRadius;
 
         public Texture2D FogTexture => _tex;
 
@@ -74,6 +96,8 @@ namespace Survival.Fog
             Shader.SetGlobalFloat(FogExploredId, exploredLevel);
             Shader.SetGlobalFloat(FogEnabledId, 1f);
             _timer = 0f;
+            _curCone = coneAngle;
+            _curRadius = viewRadius;
         }
 
         void OnDisable()
@@ -85,6 +109,14 @@ namespace Survival.Fog
         void LateUpdate()
         {
             if (!viewer) return;
+            if (!_controller) _controller = viewer.GetComponent<IsoPlayerController>();
+
+            float wantCone = coneAngle, wantRadius = viewRadius;
+            if (_controller && _controller.IsAiming) { wantCone = aimConeAngle; wantRadius = aimViewRadius; }
+            else if (_controller && _controller.IsSprinting) wantCone = sprintConeAngle;
+            float k = 1f - Mathf.Exp(-coneLerpSpeed * Time.deltaTime);
+            _curCone = Mathf.Lerp(_curCone, wantCone, k);
+            _curRadius = Mathf.Lerp(_curRadius, wantRadius, k);
 
             _timer -= Time.deltaTime;
             if (_timer <= 0f)
@@ -108,18 +140,25 @@ namespace Survival.Fog
         {
             if (_hit.Length != rayCount) _hit = new float[rayCount];
 
+            float maxRange = Mathf.Max(_curRadius, peripheralRadius, awarenessRadius);
             Vector3 eye = viewer.position + Vector3.up * eyeHeight;
             float twoPi = Mathf.PI * 2f;
             for (int r = 0; r < rayCount; r++)
             {
                 float a = (r + 0.5f) / rayCount * twoPi - Mathf.PI;
                 var dir = new Vector3(Mathf.Cos(a), 0f, Mathf.Sin(a));
-                _hit[r] = Physics.Raycast(eye, dir, out RaycastHit h, viewRadius, occluders, QueryTriggerInteraction.Ignore)
+                _hit[r] = Physics.Raycast(eye, dir, out RaycastHit h, maxRange, occluders, QueryTriggerInteraction.Ignore)
                     ? h.distance
-                    : viewRadius;
+                    : maxRange;
             }
 
-            float edge = Mathf.Max(0.01f, viewRadius * 0.15f);
+            Vector3 fwd = viewer.forward;
+            float facing = Mathf.Atan2(fwd.z, fwd.x) * Mathf.Rad2Deg;
+            float halfCone = _curCone * 0.5f, halfPeri = peripheralAngle * 0.5f;
+            float soft = Mathf.Max(0.01f, coneSoftness);
+            float edge = Mathf.Max(0.01f, _curRadius * 0.15f);
+            float periEdge = Mathf.Max(0.01f, peripheralRadius * 0.25f);
+
             float ex = eye.x, ez = eye.z;
             for (int y = 0; y < _h; y++)
             {
@@ -131,13 +170,24 @@ namespace Survival.Fog
                     float d = Mathf.Sqrt(cx * cx + cz * cz);
 
                     float vis = 0f;
-                    if (d < viewRadius)
+                    if (d < maxRange)
                     {
                         float a = Mathf.Atan2(cz, cx); // -PI..PI
                         int r = Mathf.FloorToInt((a + Mathf.PI) / twoPi * rayCount);
                         if (r >= rayCount) r = rayCount - 1;
                         if (d <= _hit[r] + wallMargin)
-                            vis = Mathf.Clamp01((viewRadius - d) / edge);
+                        {
+                            float off = Mathf.Abs(Mathf.DeltaAngle(facing, a * Mathf.Rad2Deg));
+                            // Main cone: full detail, full range.
+                            float cone = Mathf.Clamp01((halfCone + soft * 0.5f - off) / soft)
+                                       * Mathf.Clamp01((_curRadius - d) / edge);
+                            // Peripheral edges: dimmer, shorter range.
+                            float peri = Mathf.Clamp01((halfPeri + soft * 0.5f - off) / soft)
+                                       * Mathf.Clamp01((peripheralRadius - d) / periEdge) * peripheralLevel;
+                            // Close awareness all around (you'd hear someone right behind you).
+                            float near = Mathf.Clamp01((awarenessRadius - d) / 0.4f);
+                            vis = Mathf.Max(cone, Mathf.Max(peri, near));
+                        }
                     }
 
                     if (vis > 0.5f) _explored[i] = true;
@@ -161,7 +211,12 @@ namespace Survival.Fog
             Gizmos.color = new Color(0f, 1f, 1f, 0.5f);
             var c = new Vector3(worldOrigin.x + worldSize.x * 0.5f, 0f, worldOrigin.y + worldSize.y * 0.5f);
             Gizmos.DrawWireCube(c, new Vector3(worldSize.x, 0.1f, worldSize.y));
-            if (viewer) Gizmos.DrawWireSphere(viewer.position, viewRadius);
+            if (!viewer) return;
+            Gizmos.DrawWireSphere(viewer.position, awarenessRadius);
+            Vector3 l = Quaternion.Euler(0, -coneAngle * 0.5f, 0) * viewer.forward;
+            Vector3 r = Quaternion.Euler(0, coneAngle * 0.5f, 0) * viewer.forward;
+            Gizmos.DrawLine(viewer.position, viewer.position + l * viewRadius);
+            Gizmos.DrawLine(viewer.position, viewer.position + r * viewRadius);
         }
     }
 }

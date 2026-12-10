@@ -355,10 +355,10 @@ namespace Survival.EditorTools
             var hrt = help.GetComponent<RectTransform>();
             hrt.anchorMin = hrt.anchorMax = hrt.pivot = new Vector2(0, 1);
             hrt.anchoredPosition = new Vector2(24, -20);
-            hrt.sizeDelta = new Vector2(900, 60);
+            hrt.sizeDelta = new Vector2(1600, 60);
             var ht = help.GetComponent<Text>();
             ht.font = font; ht.fontSize = 26; ht.color = new Color(1, 1, 1, 0.75f);
-            ht.text = "WASD move  ·  mouse aim  ·  Shift sprint  ·  F2 touch controls";
+            ht.text = "WASD move  ·  mouse look  ·  Shift sprint  ·  Right mouse aim  ·  F2 touch controls";
 
             // Mobile controls root
             var mobile = new GameObject("MobileControls", typeof(RectTransform));
@@ -382,18 +382,30 @@ namespace Survival.EditorTools
             var srt = sprint.GetComponent<RectTransform>();
             srt.anchorMin = srt.anchorMax = new Vector2(1, 0);
             srt.anchoredPosition = new Vector2(-230, 220);
-            var btn = sprint.AddComponent<OnScreenButton>();
-            btn.controlPath = "<Gamepad>/buttonEast";
+            sprint.AddComponent<OnScreenButton>().controlPath = "<Gamepad>/buttonEast";
+            Label(sprint.transform, "RUN", font);
+
+            // Aim button (above the run button): narrows the vision cone, extends its range.
+            var aim = UIImage("AimButton", mobile.transform, knobSprite, new Color(0.4f, 0.8f, 1f, 0.45f), 150);
+            var art = aim.GetComponent<RectTransform>();
+            art.anchorMin = art.anchorMax = new Vector2(1, 0);
+            art.anchoredPosition = new Vector2(-380, 360);
+            aim.AddComponent<OnScreenButton>().controlPath = "<Gamepad>/leftTrigger";
+            Label(aim.transform, "AIM", font);
+
+            var mc = canvasGo.AddComponent<MobileControls>();
+            mc.controlsRoot = mobile;
+        }
+
+        static void Label(Transform parent, string text, Font font)
+        {
             var label = new GameObject("Label", typeof(RectTransform), typeof(Text));
-            label.transform.SetParent(sprint.transform, false);
+            label.transform.SetParent(parent, false);
             var lrt = label.GetComponent<RectTransform>();
             lrt.anchorMin = Vector2.zero; lrt.anchorMax = Vector2.one; lrt.offsetMin = lrt.offsetMax = Vector2.zero;
             var lt = label.GetComponent<Text>();
             lt.font = font; lt.fontSize = 30; lt.alignment = TextAnchor.MiddleCenter; lt.color = Color.white;
-            lt.text = "RUN"; lt.raycastTarget = false;
-
-            var mc = canvasGo.AddComponent<MobileControls>();
-            mc.controlsRoot = mobile;
+            lt.text = text; lt.raycastTarget = false;
         }
 
         static GameObject UIImage(string name, Transform parent, Sprite sprite, Color c, float size)

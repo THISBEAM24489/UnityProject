@@ -13,6 +13,7 @@ namespace Survival.Player
         [Header("Movement")]
         public float walkSpeed = 3.5f;
         public float sprintSpeed = 6f;
+        public float aimSpeed = 2f;
         public float acceleration = 20f;
         public float turnSpeed = 900f;
         public float gravity = -20f;
@@ -25,6 +26,7 @@ namespace Survival.Player
 
         InputAction _move;
         InputAction _sprint;
+        InputAction _aim;
         CharacterController _cc;
         Vector3 _velocity;
         float _verticalSpeed;
@@ -32,6 +34,10 @@ namespace Survival.Player
         Camera _cam;
 
         public Vector3 Velocity => _velocity;
+        /// <summary>Sprint held while actually moving (and not aiming).</summary>
+        public bool IsSprinting { get; private set; }
+        /// <summary>Aim down sights held: right mouse, gamepad left trigger, or the mobile AIM button.</summary>
+        public bool IsAiming { get; private set; }
 
         void Awake()
         {
@@ -50,11 +56,15 @@ namespace Survival.Player
             _sprint.AddBinding("<Keyboard>/leftShift");
             _sprint.AddBinding("<Gamepad>/leftStickPress");
             _sprint.AddBinding("<Gamepad>/buttonEast");
+
+            _aim = new InputAction("Aim", InputActionType.Button);
+            _aim.AddBinding("<Mouse>/rightButton");
+            _aim.AddBinding("<Gamepad>/leftTrigger");
         }
 
-        void OnEnable() { _move.Enable(); _sprint.Enable(); }
-        void OnDisable() { _move.Disable(); _sprint.Disable(); }
-        void OnDestroy() { _move.Dispose(); _sprint.Dispose(); }
+        void OnEnable() { _move.Enable(); _sprint.Enable(); _aim.Enable(); }
+        void OnDisable() { _move.Disable(); _sprint.Disable(); _aim.Disable(); }
+        void OnDestroy() { _move.Dispose(); _sprint.Dispose(); _aim.Dispose(); }
 
         void Start()
         {
@@ -78,7 +88,9 @@ namespace Survival.Player
             Vector3 right = Vector3.Cross(Vector3.up, fwd);
             Vector3 moveDir = fwd * input.y + right * input.x;
 
-            float speed = _sprint.IsPressed() ? sprintSpeed : walkSpeed;
+            IsAiming = _aim.IsPressed();
+            IsSprinting = !IsAiming && _sprint.IsPressed() && input.sqrMagnitude > 0.04f;
+            float speed = IsAiming ? aimSpeed : IsSprinting ? sprintSpeed : walkSpeed;
             _velocity = Vector3.MoveTowards(_velocity, moveDir * speed, acceleration * dt);
 
             if (_cc.isGrounded && _verticalSpeed < 0f) _verticalSpeed = -2f;
@@ -93,7 +105,8 @@ namespace Survival.Player
         {
             bool usingStick = _move.activeControl != null && _move.activeControl.device is Gamepad;
             var mouse = Mouse.current;
-            if (mouse != null && !usingStick && mouse.delta.ReadValue().sqrMagnitude > 0.01f)
+            bool mouseAiming = IsAiming && mouse != null && mouse.rightButton.isPressed;
+            if (mouse != null && !usingStick && (mouseAiming || mouse.delta.ReadValue().sqrMagnitude > 0.01f))
                 _mouseAimTimer = mouseAimHold;
             else if (usingStick)
                 _mouseAimTimer = 0f;
@@ -107,7 +120,7 @@ namespace Survival.Player
                 if (plane.Raycast(ray, out float enter))
                     lookDir = Vector3.ProjectOnPlane(ray.GetPoint(enter) - transform.position, Vector3.up);
             }
-            else if (moveDir.sqrMagnitude > 0.01f)
+            else if (moveDir.sqrMagnitude > 0.01f && !IsAiming)
             {
                 lookDir = moveDir;
             }
