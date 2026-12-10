@@ -1,7 +1,8 @@
 // Greybox surface shader for the interior demo (URP).
 // - Simple half-lambert main light + flat ambient (no baking needed).
 // - Fog of war (data from Survival.Fog.FogOfWar):
-//   * In sight is computed per pixel from the ray hit distances (_FogRays) and the vision cone,
+//   * In sight is computed per pixel from the GPU vision map (_FogFaces; CPU rays _FogRays as a
+//     fallback) and the vision cone,
 //     so the beam edge is crisp like a flashlight and wall shadows follow the geometry.
 //   * Explored memory comes from a grid (_FogTex); its bilinear sample is turned into a smooth
 //     contour so never-seen edges are rounded, not stair-stepped.
@@ -75,6 +76,9 @@ Shader "Survival/FogLit"
             TEXTURE2D(_FogTex);
             SAMPLER(sampler_FogTex);
             TEXTURE2D_FLOAT(_FogRays);
+            TEXTURE2D_FLOAT(_FogFaces);  // GPU vision map: 4 faces x N, horizontal distance to the nearest wall
+            TEXTURE2D(_FogRecent);       // recently in sight (fades out over a moment), viewer's storey
+            float4 _FogVision;   // x = face resolution, y = 1 when the GPU vision map is used, z = max range
             float4 _FogParams;   // xy = origin, zw = 1 / size (explored grid)
             float _FogEnabled;
             float _FogExplored;
@@ -85,6 +89,35 @@ Shader "Survival/FogLit"
             float4 _FogLook;     // x = memory brightness, y = memory desaturation, z = memory wall brightness, w = unseen wall-top outline
             float4 _FogUnseen;   // rgb = never-seen tint, a = never-seen brightness
 
+            // Distance to the nearest wall at eye height in direction a (atan2(z, x)).
+            float WallHit(float a)
+            {
+                if (_FogVision.y > 0.5)
+                {
+                    // Vision map: pick the 90° face, then the pixel at tan(angle within it).
+                    float q = round(a / (0.5 * PI));
+                    float th = a - q * 0.5 * PI;
+                    q = q < 0 ? q + 4 : (q >= 4 ? q - 4 : q);
+                    float res = _FogVision.x;
+                    float u = (tan(th) * 0.5 + 0.5) * res - 0.5;
+                    float i0 = clamp(floor(u), 0, res - 1);
+                    float i1 = min(i0 + 1, res - 1);
+                    float t = saturate(u - i0);
+                    float h0 = min(LOAD_TEXTURE2D(_FogFaces, int2(q * res + i0, 0)).r, _FogVision.z);
+                    float h1 = min(LOAD_TEXTURE2D(_FogFaces, int2(q * res + i1, 0)).r, _FogVision.z);
+                    return abs(h0 - h1) > 0.25 ? (t < 0.5 ? h0 : h1) : lerp(h0, h1, t); // no wedge past corners
+                }
+                // CPU rays: interpolate the two nearest ray hit distances.
+                float n = _FogCone2.w;
+                float u2 = (a + PI) / (2.0 * PI) * n - 0.5;
+                float r0 = floor(u2);
+                float t2 = u2 - r0;
+                r0 = r0 < 0 ? r0 + n : r0;
+                float r1 = r0 + 1 >= n ? 0 : r0 + 1;
+                float g0 = LOAD_TEXTURE2D(_FogRays, int2(r0, 0)).r, g1 = LOAD_TEXTURE2D(_FogRays, int2(r1, 0)).r;
+                return abs(g0 - g1) > 0.25 ? (t2 < 0.5 ? g0 : g1) : lerp(g0, g1, t2);
+            }
+
             // 0..1 how much of this point is in sight right now (peripheral gives _FogCone2.y).
             // margin: how far (m) past the ray hit distance a surface still counts as in sight.
             float SightAt(float3 positionWS, float margin)
@@ -93,14 +126,7 @@ Shader "Survival/FogLit"
                 float dist = length(d);
                 float a = atan2(d.y, d.x);
 
-                // Line of sight: interpolate the two nearest ray hit distances.
-                float n = _FogCone2.w;
-                float u = (a + PI) / (2.0 * PI) * n - 0.5;
-                float r0 = floor(u);
-                float t = u - r0;
-                r0 = r0 < 0 ? r0 + n : r0;
-                float r1 = r0 + 1 >= n ? 0 : r0 + 1;
-                float hit = lerp(LOAD_TEXTURE2D(_FogRays, int2(r0, 0)).r, LOAD_TEXTURE2D(_FogRays, int2(r1, 0)).r, t);
+                float hit = WallHit(a);
                 float aaDist = max(fwidth(dist), 0.01);
                 float los = saturate((hit + margin - dist) / aaDist + 0.5);
 
@@ -165,6 +191,10 @@ Shader "Survival/FogLit"
                         ? step(0.0, dot(n.xz / sideLen, toEye)) * (0.015 + fwidth(eyeDist))
                         : step(_FogEdge.z + 0.5, i.positionWS.y) * _FogEdge.y;
                     half sight = SightAt(i.positionWS, margin);
+                    // Ground that just left sight fades out over a moment instead of snapping (visual only).
+                    half recent = SAMPLE_TEXTURE2D(_FogRecent, sampler_FogTex, uv).r;
+                    if (any(uv < 0.0) || any(uv > 1.0)) recent = 0;
+                    sight = max(sight, recent * recent * (3.0 - 2.0 * recent));
                     half f = max(sight, explored * _FogExplored);
 
                     // Never-seen and remembered areas share one look (grey, walls darker than floors);
