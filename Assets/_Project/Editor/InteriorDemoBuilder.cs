@@ -257,14 +257,15 @@ namespace Survival.EditorTools
             Solid("Buffet", 125, 540, 170, 715, 0.9f, _furniture);
             // Great room
             Solid("Fireplace", 105, 825, 150, 1045, 1.1f, _wall);
-            Solid("Sofa_East", 415, 825, 500, 1050, 0.8f, _soft);
-            Solid("Sofa_South", 205, 1095, 400, 1170, 0.8f, _soft);
-            Solid("MediaConsole", 505, 840, 545, 1035, 0.6f, _furniture);
+            // Seating faces the fireplace and leaves a 1.3 m walkway along the stair (foyer -> dining).
+            Solid("Sofa_East", 360, 860, 440, 1040, 0.8f, _soft);
+            Solid("Sofa_South", 190, 1105, 330, 1185, 0.8f, _soft);
+            Solid("MediaConsole", 225, 890, 285, 1010, 0.45f, _furniture);  // low table between sofa and fireplace
             // (bookshelf removed: the stair to the upper floor runs along this wall)
             Solid("Armchair", 145, 760, 230, 845, 0.8f, _soft);
             // Primary suite
             Solid("Bed_Primary", 1005, 520, 1215, 680, 0.6f, _soft);
-            Solid("Armchair_Primary", 840, 420, 920, 500, 0.8f, _soft);
+            Solid("Armchair_Primary", 828, 408, 908, 488, 0.8f, _soft);
             Solid("WIC_Shelf", 690, 415, 720, 680, 1.0f, _furniture);
             // Baths
             Solid("Shower_Primary", 850, 810, 940, 985, 0.15f, _tile);
@@ -277,7 +278,7 @@ namespace Survival.EditorTools
             // Bedrooms
             Solid("Bed_1", 980, 1000, 1120, 1200, 0.6f, _soft);
             Solid("Bed_2", 660, 1565, 860, 1710, 0.6f, _soft);
-            Solid("Wardrobe_2", 880, 1720, 1000, 1782, 2.0f, _furniture);
+            Solid("Wardrobe_2", 899, 1720, 1019, 1782, 2.0f, _furniture);
             // Rear porch
             Solid("PorchTable", 1000, 330, 1050, 380, 0.5f, _furniture);
         }
@@ -394,12 +395,13 @@ namespace Survival.EditorTools
             VWall(400, 600, 1195, IntThick, (1050, 1135));    // bedroom 4 door
             _lipsTrimmed += TrimWallLips();
 
-            Solid("Bed_3", 130, 170, 330, 330, 0.6f, _soft);
+            // Furniture sits flush against walls; the loft keeps a clear path from the stair to both bedrooms.
+            Solid("Bed_3", 110, 155, 310, 315, 0.6f, _soft);
             Solid("Desk_3", 560, 160, 660, 230, 0.75f, _furniture);
             Solid("Wardrobe_3", 115, 470, 160, 590, 2.0f, _furniture);
-            Solid("Bed_4", 130, 700, 290, 900, 0.6f, _soft);
-            Solid("Dresser_4", 115, 1100, 300, 1170, 0.9f, _furniture);
-            Solid("LoftSofa", 420, 680, 500, 900, 0.8f, _soft);
+            Solid("Bed_4", 110, 700, 270, 900, 0.6f, _soft);
+            Solid("Dresser_4", 110, 1110, 295, 1185, 0.9f, _furniture);
+            Solid("LoftSofa", 590, 610, 665, 750, 0.8f, _soft);          // under the loft window
 
             _baseY = 0f;
             _floors = keepFloors; _walls = keepWalls; _props = keepProps; _doors = keepDoors;
