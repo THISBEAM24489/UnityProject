@@ -68,7 +68,7 @@ namespace Survival.EditorTools
             _wall = Mat("Wall", shader, new Color(0.9f, 0.9f, 0.88f));
             _glass = GlassMat(shader);
             _porch = Mat("Porch", shader, new Color(0.55f, 0.56f, 0.58f));
-            _ground = Mat("Ground", shader, new Color(0.3f, 0.36f, 0.27f));
+            _ground = Mat("Ground", shader, new Color(0.45f, 0.55f, 0.36f));   // sunny grass
             _furniture = Mat("Furniture", shader, new Color(0.55f, 0.44f, 0.34f));
             _soft = Mat("Soft", shader, new Color(0.45f, 0.5f, 0.6f));
             _tile = Mat("Tile", shader, new Color(0.7f, 0.76f, 0.78f));
@@ -85,9 +85,9 @@ namespace Survival.EditorTools
             var lightGo = new GameObject("Sun");
             var light = lightGo.AddComponent<Light>();
             light.type = LightType.Directional;
-            // Warm afternoon sun with soft shadows, plus a cool sky / warm bounce ambient.
-            light.color = new Color(1f, 0.93f, 0.82f);
-            light.intensity = 1.6f;
+            // Bright midday sun with soft shadows, plus a strong sky / bounce ambient so shade still reads as daylight.
+            light.color = new Color(1f, 0.96f, 0.9f);
+            light.intensity = 2.3f;
             light.shadows = LightShadows.Soft;
             light.shadowStrength = 0.85f;
             light.shadowBias = 0.05f; light.shadowNormalBias = 0.4f;
@@ -97,9 +97,9 @@ namespace Survival.EditorTools
             RenderSettings.ambientEquatorColor = new Color(0.5f, 0.48f, 0.45f);
             RenderSettings.ambientGroundColor = new Color(0.28f, 0.25f, 0.22f);
             var sh = new SphericalHarmonicsL2();
-            sh.AddAmbientLight(new Color(0.36f, 0.36f, 0.37f));
-            sh.AddDirectionalLight(Vector3.up, new Color(0.3f, 0.36f, 0.48f), 1f);
-            sh.AddDirectionalLight(Vector3.down, new Color(0.12f, 0.09f, 0.06f), 1f);
+            sh.AddAmbientLight(new Color(0.58f, 0.6f, 0.63f));
+            sh.AddDirectionalLight(Vector3.up, new Color(0.38f, 0.45f, 0.58f), 1f);
+            sh.AddDirectionalLight(Vector3.down, new Color(0.22f, 0.19f, 0.14f), 1f);
             RenderSettings.ambientProbe = sh;
             RenderSettings.sun = light;
 
@@ -573,9 +573,9 @@ namespace Survival.EditorTools
                     go.transform.position = spot.Value;
                     var l = go.AddComponent<Light>();
                     l.type = LightType.Point;
-                    l.color = new Color(1f, 0.85f, 0.66f);
+                    l.color = new Color(1f, 0.94f, 0.84f);   // daytime: neutral fill, not evening lamps
                     l.range = 4.2f;
-                    l.intensity = 2.2f;
+                    l.intensity = 1.5f;
                     l.shadows = LightShadows.None;
                     l.shadowStrength = 0.9f;
                     l.shadowNearPlane = 0.1f;
@@ -583,7 +583,7 @@ namespace Survival.EditorTools
             }
         }
 
-        /// <summary>Gentle daytime grade: ACES tone mapping, a little contrast and warmth, soft bloom, light vignette.</summary>
+        /// <summary>Gentle daytime grade: ACES tone mapping, brighter exposure, a little contrast and colour, soft bloom (no vignette).</summary>
         static VolumeProfile LookGradeProfile()
         {
             const string path = "Assets/_Project/Settings/LookGrade.asset";
@@ -594,11 +594,10 @@ namespace Survival.EditorTools
             AssetDatabase.CreateAsset(profile, path);
             var tm = profile.Add<Tonemapping>(true); tm.mode.Override(TonemappingMode.ACES);
             var ca = profile.Add<ColorAdjustments>(true);
-            ca.postExposure.Override(0.35f); ca.contrast.Override(8f); ca.saturation.Override(10f);
-            var wb = profile.Add<WhiteBalance>(true); wb.temperature.Override(6f);
+            ca.postExposure.Override(0.6f); ca.contrast.Override(6f); ca.saturation.Override(12f);
+            var wb = profile.Add<WhiteBalance>(true); wb.temperature.Override(3f);
             var bloom = profile.Add<Bloom>(true);
             bloom.threshold.Override(1.0f); bloom.intensity.Override(0.35f); bloom.scatter.Override(0.6f);
-            var vig = profile.Add<Vignette>(true); vig.intensity.Override(0.22f); vig.smoothness.Override(0.45f);
             foreach (var c in profile.components) AssetDatabase.AddObjectToAsset(c, profile);
             EditorUtility.SetDirty(profile);
             AssetDatabase.SaveAssets();
