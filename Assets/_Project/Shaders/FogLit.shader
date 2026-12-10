@@ -79,7 +79,7 @@ Shader "Survival/FogLit"
             float4 _FogEye;      // xyz = eye position, w = facing angle (radians, atan2(z, x))
             float4 _FogCone;     // x = half cone (rad), y = cone range, z = half peripheral (rad), w = peripheral range
             float4 _FogCone2;    // x = awareness radius, y = peripheral level, z = cone edge width (rad), w = ray count
-            float4 _FogEdge;     // x = range edge width (m), y = wall margin (m)
+            float4 _FogEdge;     // x = range edge width (m), y = wall margin (m), z = viewer floor height
             float4 _FogLook;     // x = memory brightness, y = memory desaturation, z = memory wall brightness, w = unseen wall-top outline
             float4 _FogUnseen;   // rgb = never-seen tint, a = never-seen brightness
 
@@ -161,7 +161,7 @@ Shader "Survival/FogLit"
                     float eyeDist = length(_FogEye.xz - i.positionWS.xz);
                     float margin = sideLen > 0.3
                         ? step(0.0, dot(n.xz / sideLen, toEye)) * (0.015 + fwidth(eyeDist))
-                        : step(0.5, i.positionWS.y) * _FogEdge.y;
+                        : step(_FogEdge.z + 0.5, i.positionWS.y) * _FogEdge.y;
                     half sight = SightAt(i.positionWS, margin);
                     half f = max(sight, explored * _FogExplored);
 

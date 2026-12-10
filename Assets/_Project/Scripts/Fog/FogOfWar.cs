@@ -31,6 +31,11 @@ namespace Survival.Fog
         [Tooltip("Seconds between explored-grid updates.")]
         public float exploredInterval = 0.05f;
 
+        [Header("Floors")]
+        [Tooltip("Height of one storey. Each floor keeps its own memory of what was seen.")]
+        public float levelHeight = 2.6f;
+        [Min(1)] public int floorCount = 2;
+
         [Header("Vision cone (degrees are the full angle)")]
         public float coneAngle = 120f;
         public float viewRadius = 14f;
@@ -96,6 +101,17 @@ namespace Survival.Fog
         static readonly int FogLookId = Shader.PropertyToID("_FogLook");
         static readonly int FogUnseenId = Shader.PropertyToID("_FogUnseen");
 
+        /// <summary>Memory of one storey.</summary>
+        class FloorMem
+        {
+            public float[] explored; public bool[] seen; public float[] lastSeen;
+            public bool[] wallCell; public bool[] isActive; public byte[] pixels;
+            public readonly System.Collections.Generic.List<int> active = new();
+            public Texture2D tex;
+        }
+        FloorMem[] _mem;
+        int _floor = -1;
+
         Texture2D _exploredTex;
         Texture2D _raysTex;
         float[] _hit;
@@ -105,7 +121,6 @@ namespace Survival.Fog
         float[] _lastSeen;   // Time.time the cell was last in sight
         bool[] _wallCell;    // cell lies under a wall or tall prop (its top may be remembered with wallMargin)
         bool[] _isActive;    // cell is in _active (remembered or fading)
-        readonly System.Collections.Generic.List<int> _active = new();
         RectInt _lastBox;    // grid cells updated by the last UpdateGrid
         byte[] _pixels;
         int _w, _h;
@@ -122,24 +137,27 @@ namespace Survival.Fog
             _h = Mathf.Max(1, Mathf.CeilToInt(worldSize.y / cellSize));
             int n = _w * _h;
             _vis = new float[n];
-            _explored = new float[n];
-            _seen = new bool[n];
-            _lastSeen = new float[n];
-            _isActive = new bool[n];
-            _active.Clear();
             _lastBox = new RectInt(0, 0, 0, 0);
-            _pixels = new byte[n];
-            BuildWallMask();
-
-            _exploredTex = new Texture2D(_w, _h, TextureFormat.R8, false, true)
+            _mem = new FloorMem[floorCount];
+            for (int f = 0; f < floorCount; f++)
             {
-                name = "FogExplored", filterMode = FilterMode.Bilinear, wrapMode = TextureWrapMode.Clamp
-            };
-            _exploredTex.SetPixelData(_pixels, 0);
-            _exploredTex.Apply(false);
+                var m = _mem[f] = new FloorMem
+                {
+                    explored = new float[n], seen = new bool[n], lastSeen = new float[n],
+                    isActive = new bool[n], pixels = new byte[n],
+                    wallCell = BuildWallMask(f * levelHeight),
+                    tex = new Texture2D(_w, _h, TextureFormat.R8, false, true)
+                    {
+                        name = $"FogExplored_{f}", filterMode = FilterMode.Bilinear, wrapMode = TextureWrapMode.Clamp
+                    },
+                };
+                m.tex.SetPixelData(m.pixels, 0);
+                m.tex.Apply(false);
+            }
+            _floor = -1;
+            UseFloor(0);
             AllocateRays();
 
-            Shader.SetGlobalTexture(FogTexId, _exploredTex);
             Shader.SetGlobalVector(FogParamsId, new Vector4(worldOrigin.x, worldOrigin.y,
                 1f / (_w * cellSize), 1f / (_h * cellSize)));
             Shader.SetGlobalFloat(FogEnabledId, 1f);
@@ -152,19 +170,36 @@ namespace Survival.Fog
         /// Marks grid cells under walls and tall props (doors and windows excluded), so their tops
         /// can be remembered while floor cells only count what is truly in sight.
         /// </summary>
-        void BuildWallMask()
+        bool[] BuildWallMask(float baseY)
         {
-            _wallCell = new bool[_w * _h];
+            var mask = new bool[_w * _h];
             var hits = new Collider[4];
             var half = new Vector3(cellSize * 0.1f, 0.3f, cellSize * 0.1f); // cell centre must be inside the wall
             for (int y = 0; y < _h; y++)
             for (int x = 0; x < _w; x++)
             {
-                var c = new Vector3(worldOrigin.x + (x + 0.5f) * cellSize, 1.2f, worldOrigin.y + (y + 0.5f) * cellSize);
+                var c = new Vector3(worldOrigin.x + (x + 0.5f) * cellSize, baseY + 1.2f, worldOrigin.y + (y + 0.5f) * cellSize);
                 int n = Physics.OverlapBoxNonAlloc(c, half, hits, Quaternion.identity, occluders, QueryTriggerInteraction.Ignore);
                 for (int k = 0; k < n; k++)
-                    if (!hits[k].GetComponentInParent<Survival.World.Door>()) { _wallCell[y * _w + x] = true; break; }
+                    if (!hits[k].GetComponentInParent<Survival.World.Door>()) { mask[y * _w + x] = true; break; }
             }
+            return mask;
+        }
+
+        /// <summary>Storey index for a height (feet on a floor, or anything up to its ceiling).</summary>
+        public int FloorOf(float y) => Mathf.Clamp(Mathf.FloorToInt((y + 0.5f) / levelHeight), 0, floorCount - 1);
+
+        /// <summary>Switch the memory shown and updated to another storey.</summary>
+        void UseFloor(int f)
+        {
+            if (f == _floor) return;
+            _floor = f;
+            var m = _mem[f];
+            _explored = m.explored; _seen = m.seen; _lastSeen = m.lastSeen; _wallCell = m.wallCell;
+            _isActive = m.isActive; _pixels = m.pixels; _exploredTex = m.tex;
+            System.Array.Clear(_vis, 0, _vis.Length);
+            _lastBox = new RectInt(0, 0, 0, 0);
+            Shader.SetGlobalTexture(FogTexId, _exploredTex);
         }
 
         void AllocateRays()
@@ -181,7 +216,7 @@ namespace Survival.Fog
         void OnDisable()
         {
             Shader.SetGlobalFloat(FogEnabledId, 0f);
-            if (_exploredTex) Destroy(_exploredTex);
+            if (_mem != null) foreach (var m in _mem) if (m.tex) Destroy(m.tex);
             if (_raysTex) Destroy(_raysTex);
         }
 
@@ -199,6 +234,7 @@ namespace Survival.Fog
             _curRadius = Mathf.Lerp(_curRadius, wantRadius, k);
 
             float eyeH = _controller ? _controller.EyeHeight : eyeHeight;
+            UseFloor(FloorOf(viewer.position.y));
             Vector3 eye = viewer.position + Vector3.up * eyeH;
             CastRays(eye);
 
@@ -211,7 +247,7 @@ namespace Survival.Fog
                 peripheralAngle * 0.5f * Mathf.Deg2Rad, peripheralRadius));
             Shader.SetGlobalVector(FogCone2Id, new Vector4(awarenessRadius, peripheralLevel,
                 Mathf.Max(0.001f, coneEdgeSoftness * Mathf.Deg2Rad), rayCount));
-            Shader.SetGlobalVector(FogEdgeId, new Vector4(Mathf.Max(0.01f, rangeEdgeSoftness), wallMargin, 0, 0));
+            Shader.SetGlobalVector(FogEdgeId, new Vector4(Mathf.Max(0.01f, rangeEdgeSoftness), wallMargin, _floor * levelHeight, 0));
             Shader.SetGlobalFloat(FogExploredId, ExploredLevel);
             Shader.SetGlobalVector(FogLookId, new Vector4(memoryBrightness, memoryDesaturation, memoryWallBrightness, unseenWallTopOutline));
             Shader.SetGlobalVector(FogUnseenId, new Vector4(unseenColor.r, unseenColor.g, unseenColor.b, unseenBrightness));
@@ -228,31 +264,35 @@ namespace Survival.Fog
             float stepOut = Time.deltaTime / Mathf.Max(0.01f, memoryFadeOutTime);
             float forgetBefore = Time.time - memoryDuration;
             bool forgets = memoryDuration > 0f;
-            bool changed = false;
-            for (int j = _active.Count - 1; j >= 0; j--)
+            foreach (var m in _mem)
             {
-                int i = _active[j];
-                float before = _explored[i];
-                // Remembered for memoryDuration after last seen, then slowly fades back to never-seen.
-                if (_seen[i] && forgets && _lastSeen[i] < forgetBefore)
+                bool changed = false;
+                var active = m.active;
+                for (int j = active.Count - 1; j >= 0; j--)
                 {
-                    _explored[i] = Mathf.MoveTowards(before, 0f, stepOut);
-                    if (_explored[i] <= 0f) _seen[i] = false;
+                    int i = active[j];
+                    float before = m.explored[i];
+                    // Remembered for memoryDuration after last seen, then slowly fades back to never-seen.
+                    if (m.seen[i] && forgets && m.lastSeen[i] < forgetBefore)
+                    {
+                        m.explored[i] = Mathf.MoveTowards(before, 0f, stepOut);
+                        if (m.explored[i] <= 0f) m.seen[i] = false;
+                    }
+                    else
+                        m.explored[i] = Mathf.MoveTowards(before, m.seen[i] ? 1f : 0f, stepIn);
+                    if (m.explored[i] != before) { m.pixels[i] = (byte)(m.explored[i] * 255f); changed = true; }
+                    if (!m.seen[i] && m.explored[i] <= 0f)
+                    {
+                        m.isActive[i] = false;
+                        active[j] = active[active.Count - 1];
+                        active.RemoveAt(active.Count - 1);
+                    }
                 }
-                else
-                    _explored[i] = Mathf.MoveTowards(before, _seen[i] ? 1f : 0f, stepIn);
-                if (_explored[i] != before) { _pixels[i] = (byte)(_explored[i] * 255f); changed = true; }
-                if (!_seen[i] && _explored[i] <= 0f)
+                if (changed)
                 {
-                    _isActive[i] = false;
-                    _active[j] = _active[_active.Count - 1];
-                    _active.RemoveAt(_active.Count - 1);
+                    m.tex.SetPixelData(m.pixels, 0);
+                    m.tex.Apply(false);
                 }
-            }
-            if (changed)
-            {
-                _exploredTex.SetPixelData(_pixels, 0);
-                _exploredTex.Apply(false);
             }
         }
 
@@ -340,7 +380,7 @@ namespace Survival.Fog
                     if (!seen) continue;
                     _seen[i] = true;
                     _lastSeen[i] = now;
-                    if (!_isActive[i]) { _isActive[i] = true; _active.Add(i); }
+                    if (!_isActive[i]) { _isActive[i] = true; _mem[_floor].active.Add(i); }
                 }
             }
         }
@@ -371,8 +411,8 @@ namespace Survival.Fog
         {
             int x = Mathf.FloorToInt((worldPos.x - worldOrigin.x) / cellSize);
             int y = Mathf.FloorToInt((worldPos.z - worldOrigin.y) / cellSize);
-            if (x < 0 || y < 0 || x >= _w || y >= _h || _explored == null) return 0f;
-            return _explored[y * _w + x];
+            if (x < 0 || y < 0 || x >= _w || y >= _h || _mem == null) return 0f;
+            return _mem[FloorOf(worldPos.y)].explored[y * _w + x];
         }
 
         /// <summary>0 = unseen, 0.3 = remembered, 1 = in sight (peripheral gives peripheralLevel).</summary>
