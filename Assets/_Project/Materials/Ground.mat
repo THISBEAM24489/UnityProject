@@ -26,6 +26,7 @@ Material:
     m_TexEnvs: []
     m_Ints: []
     m_Floats:
+    - _Dissolve: 0
     - _DstBlend: 0
     - _Fade: 0
     - _NoCut: 0

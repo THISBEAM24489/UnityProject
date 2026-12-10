@@ -15,6 +15,7 @@ Shader "Survival/FogLit"
         _BaseColor ("Color", Color) = (0.75, 0.75, 0.75, 1)
         [Toggle] _NoCut ("Never fade", Float) = 0
         [HideInInspector] _Fade ("Occluder fade", Range(0, 1)) = 0
+        [HideInInspector] _Dissolve ("Storey dissolve", Range(0, 1)) = 0
         [Enum(UnityEngine.Rendering.BlendMode)] _SrcBlend ("Src blend (glass: SrcAlpha)", Float) = 1
         [Enum(UnityEngine.Rendering.BlendMode)] _DstBlend ("Dst blend (glass: OneMinusSrcAlpha)", Float) = 0
         [Toggle] _ZWrite ("Depth write (off for glass)", Float) = 1
@@ -31,6 +32,7 @@ Shader "Survival/FogLit"
             half4 _BaseColor;
             float _NoCut;
             float _Fade;         // 0..1, set per renderer by OccluderFader when it hides the player
+            float _Dissolve;     // 0..1, set per renderer by LevelVisibility when a storey or roof is cut away
         CBUFFER_END
 
         float _CutEnabled;
@@ -41,6 +43,10 @@ Shader "Survival/FogLit"
         // near the player, so the wall reads as a ghost instead of being cut with a hard edge.
         void ApplyOccluderFade(float3 positionWS, float4 positionCS)
         {
+            const float bayer[16] = { 0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5 };
+            uint2 px = uint2(positionCS.xy) % 4;
+            float threshold = (bayer[px.y * 4 + px.x] + 0.5) / 16.0;
+            clip(threshold - _Dissolve - 1e-4 + step(_Dissolve, 0.0)); // storey cut-away (dithered dissolve)
             if (_CutEnabled < 0.5 || _NoCut > 0.5 || _Fade <= 0.001) return;
 
             float2 d = positionWS.xz - _CutCenter.xz;
@@ -50,10 +56,6 @@ Shader "Survival/FogLit"
             float radialMask = 1.0 - smoothstep(_CutParams.z * 0.6, _CutParams.z, side);
             float frontMask = 1.0 - smoothstep(0.2, 0.8, along);
             float amount = _Fade * heightMask * radialMask * frontMask;
-
-            const float bayer[16] = { 0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5 };
-            uint2 px = uint2(positionCS.xy) % 4;
-            float threshold = (bayer[px.y * 4 + px.x] + 0.5) / 16.0;
             clip(threshold - amount);
         }
         ENDHLSL
