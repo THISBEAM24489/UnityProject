@@ -349,7 +349,8 @@ namespace Survival.EditorTools
             door.width = width;
 
             bool alongX = Mathf.Abs(along.x) > 0.5f;
-            float w = width - 0.04f, t = 0.05f;
+            // Panel overlaps 3 cm into the wall at both ends so no sight line slips past a closed door.
+            float w = width + 0.06f, t = 0.05f;
             var panel = Box("Panel", hingeGo.transform, along * (width * 0.5f) + Vector3.up * (doorHeight * 0.5f),
                 alongX ? new Vector3(w, doorHeight, t) : new Vector3(t, doorHeight, w), _door);
             panel.isStatic = false;
