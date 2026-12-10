@@ -1,7 +1,11 @@
 // Greybox surface shader for the interior demo (URP).
 // - Simple half-lambert main light + flat ambient (no baking needed).
-// - Fog of war: samples the global _FogTex written by Survival.Fog.FogOfWar using world XZ.
-//   0 = never seen (near black), _FogExplored = remembered (dim, desaturated), 1 = in sight.
+// - Fog of war (data from Survival.Fog.FogOfWar):
+//   * In sight is computed per pixel from the ray hit distances (_FogRays) and the vision cone,
+//     so the beam edge is crisp like a flashlight and wall shadows follow the geometry.
+//   * Explored memory comes from a grid (_FogTex); its bilinear sample is turned into a smooth
+//     contour so never-seen edges are rounded, not stair-stepped.
+//   Never seen = near black, explored = dim and desaturated, in sight = full colour.
 // - Occluder fade: walls that hide the player (found by Survival.CameraRig.OccluderFader) get a
 //   dithered see-through fade near the player. Visual only: colliders are untouched.
 Shader "Survival/FogLit"
@@ -63,9 +67,43 @@ Shader "Survival/FogLit"
 
             TEXTURE2D(_FogTex);
             SAMPLER(sampler_FogTex);
-            float4 _FogParams;   // xy = origin, zw = 1 / size
+            TEXTURE2D_FLOAT(_FogRays);
+            float4 _FogParams;   // xy = origin, zw = 1 / size (explored grid)
             float _FogEnabled;
             float _FogExplored;
+            float4 _FogEye;      // xyz = eye position, w = facing angle (radians, atan2(z, x))
+            float4 _FogCone;     // x = half cone (rad), y = cone range, z = half peripheral (rad), w = peripheral range
+            float4 _FogCone2;    // x = awareness radius, y = peripheral level, z = cone edge width (rad), w = ray count
+            float4 _FogEdge;     // x = range edge width (m), y = wall margin (m)
+
+            // 0..1 how much of this point is in sight right now (peripheral gives _FogCone2.y).
+            float SightAt(float3 positionWS)
+            {
+                float2 d = positionWS.xz - _FogEye.xz;
+                float dist = length(d);
+                float a = atan2(d.y, d.x);
+
+                // Line of sight: interpolate the two nearest ray hit distances.
+                float n = _FogCone2.w;
+                float u = (a + PI) / (2.0 * PI) * n - 0.5;
+                float r0 = floor(u);
+                float t = u - r0;
+                r0 = r0 < 0 ? r0 + n : r0;
+                float r1 = r0 + 1 >= n ? 0 : r0 + 1;
+                float hit = lerp(LOAD_TEXTURE2D(_FogRays, int2(r0, 0)).r, LOAD_TEXTURE2D(_FogRays, int2(r1, 0)).r, t);
+                float aaDist = max(fwidth(dist), 0.01);
+                float los = saturate((hit + _FogEdge.y - dist) / aaDist + 0.5);
+
+                // Cone shape, with a thin anti-aliased edge (flashlight look).
+                float off = abs(atan2(sin(a - _FogEye.w), cos(a - _FogEye.w)));
+                float aaAng = max(fwidth(off), 1e-4) + _FogCone2.z;
+                float cone = saturate((_FogCone.x - off) / aaAng + 0.5)
+                           * saturate((_FogCone.y - dist) / _FogEdge.x + 0.5);
+                float peri = saturate((_FogCone.z - off) / aaAng + 0.5)
+                           * saturate((_FogCone.w - dist) / _FogEdge.x + 0.5) * _FogCone2.y;
+                float near = saturate((_FogCone2.x - dist) / (aaDist + 0.05) + 0.5);
+                return los * max(cone, max(peri, near));
+            }
 
             struct Attributes { float4 positionOS : POSITION; float3 normalOS : NORMAL; };
             struct Varyings
@@ -97,8 +135,13 @@ Shader "Survival/FogLit"
                 if (_FogEnabled > 0.5)
                 {
                     float2 uv = (i.positionWS.xz - _FogParams.xy) * _FogParams.zw;
-                    half f = SAMPLE_TEXTURE2D(_FogTex, sampler_FogTex, uv).r;
-                    if (any(uv < 0.0) || any(uv > 1.0)) f = 0;
+                    float ex = SAMPLE_TEXTURE2D(_FogTex, sampler_FogTex, uv).r;
+                    if (any(uv < 0.0) || any(uv > 1.0)) ex = 0;
+                    // Smooth contour of the explored mask instead of visible grid cells.
+                    float exW = max(fwidth(ex), 0.04);
+                    float explored = smoothstep(0.5 - exW, 0.5 + exW, ex);
+
+                    half f = max(SightAt(i.positionWS), explored * _FogExplored);
 
                     // Wall tops keep a faint outline so the floor plan stays readable.
                     half top = step(0.9, n.y) * step(1.5, i.positionWS.y);

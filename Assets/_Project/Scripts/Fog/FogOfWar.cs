@@ -4,23 +4,32 @@ using UnityEngine;
 namespace Survival.Fog
 {
     /// <summary>
-    /// Line-of-sight fog of war. Each update casts a fan of rays from the viewer's eye height;
-    /// colliders on the occluder layers (walls) stop them. A grid over the level is then marked
-    /// visible / explored / unseen and uploaded to a small texture that the Survival/FogLit
-    /// shader samples by world XZ position.
-    /// Low props (below eye height) do not block vision.
-    /// What counts as "in sight" is shaped like human vision: a main cone where the player faces,
-    /// dimmer peripheral edges with a shorter range, and a small all-round awareness circle.
-    /// Sprinting narrows the cone; aiming down sights narrows it further but extends its range.
+    /// Line-of-sight fog of war.
+    ///
+    /// Every frame a fan of rays is cast from the viewer's eye height; colliders on the occluder
+    /// layers (walls) stop them. Low props below eye height do not block vision.
+    ///
+    /// Two layers reach the Survival/FogLit shader:
+    /// - "In sight" is computed per pixel in the shader from the ray hit distances (uploaded as a
+    ///   1-pixel-high texture) and the vision cone settings, so its edges are crisp like a flashlight
+    ///   beam and wall shadows follow the geometry exactly.
+    /// - "Explored" memory is a grid texture; the shader turns its bilinear sample into a smooth
+    ///   contour, so never-seen edges are rounded instead of stair-stepped.
+    ///
+    /// Vision is shaped like a person's: a main cone where the player faces, dimmer peripheral edges
+    /// with a shorter range, and a small all-round awareness circle. Sprinting narrows the cone;
+    /// aiming down sights narrows it further and extends its range.
     /// </summary>
     public class FogOfWar : MonoBehaviour
     {
         public Transform viewer;
 
-        [Header("Fog grid (world XZ)")]
+        [Header("Explored grid (world XZ)")]
         public Vector2 worldOrigin = new Vector2(-1.5f, -1.5f);
         public Vector2 worldSize = new Vector2(14f, 19f);
-        [Min(0.05f)] public float cellSize = 0.2f;
+        [Min(0.05f)] public float cellSize = 0.1f;
+        [Tooltip("Seconds between explored-grid updates.")]
+        public float exploredInterval = 0.05f;
 
         [Header("Vision cone (degrees are the full angle)")]
         public float coneAngle = 120f;
@@ -28,8 +37,10 @@ namespace Survival.Fog
         public float sprintConeAngle = 90f;
         public float aimConeAngle = 60f;
         public float aimViewRadius = 18f;
-        [Tooltip("Soft edge of the cones, in degrees.")]
-        public float coneSoftness = 8f;
+        [Tooltip("Width of the cone's side edge, in degrees. Small = sharp flashlight edge.")]
+        public float coneEdgeSoftness = 1.5f;
+        [Tooltip("Width of the fade at the end of the beam, in metres.")]
+        public float rangeEdgeSoftness = 0.4f;
         [Tooltip("How fast the cone widens/narrows when sprinting or aiming starts and stops.")]
         public float coneLerpSpeed = 6f;
 
@@ -40,76 +51,89 @@ namespace Survival.Fog
         public float awarenessRadius = 1.8f;
 
         [Header("Rays")]
-        [Range(32, 1440)] public int rayCount = 540;
+        [Range(64, 2048)] public int rayCount = 720;
         public float eyeHeight = 1.2f;
         [Tooltip("Extra distance past a ray hit that still counts as visible, so the near wall face and top are lit.")]
         public float wallMargin = 0.3f;
         public LayerMask occluders = ~(1 << 2); // everything except Ignore Raycast (player)
-        [Tooltip("Seconds between visibility recalculations (0 = every frame).")]
-        public float updateInterval = 0f;
 
         [Header("Look")]
         [Range(0f, 1f)] public float exploredLevel = 0.3f;
-        public float fadeSpeed = 5f;
+        [Tooltip("How fast newly explored ground fades in from black.")]
+        public float exploreFadeSpeed = 4f;
 
         static readonly int FogTexId = Shader.PropertyToID("_FogTex");
+        static readonly int FogRaysId = Shader.PropertyToID("_FogRays");
         static readonly int FogParamsId = Shader.PropertyToID("_FogParams");
         static readonly int FogEnabledId = Shader.PropertyToID("_FogEnabled");
         static readonly int FogExploredId = Shader.PropertyToID("_FogExplored");
+        static readonly int FogEyeId = Shader.PropertyToID("_FogEye");
+        static readonly int FogConeId = Shader.PropertyToID("_FogCone");
+        static readonly int FogCone2Id = Shader.PropertyToID("_FogCone2");
+        static readonly int FogEdgeId = Shader.PropertyToID("_FogEdge");
 
-        Texture2D _tex;
-        float[] _value;
-        float[] _target;
-        bool[] _explored;
-        byte[] _pixels;
+        Texture2D _exploredTex;
+        Texture2D _raysTex;
         float[] _hit;
+        float[] _vis;        // CPU copy of "in sight" per cell, for gameplay queries
+        float[] _explored;   // 0..1, fades in
+        bool[] _seen;
+        byte[] _pixels;
         int _w, _h;
         float _timer;
         IsoPlayerController _controller;
         float _curCone, _curRadius;
-
-        public Texture2D FogTexture => _tex;
 
         void OnEnable()
         {
             _w = Mathf.Max(1, Mathf.CeilToInt(worldSize.x / cellSize));
             _h = Mathf.Max(1, Mathf.CeilToInt(worldSize.y / cellSize));
             int n = _w * _h;
-            _value = new float[n];
-            _target = new float[n];
-            _explored = new bool[n];
+            _vis = new float[n];
+            _explored = new float[n];
+            _seen = new bool[n];
             _pixels = new byte[n];
-            _hit = new float[rayCount];
 
-            _tex = new Texture2D(_w, _h, TextureFormat.R8, false, true)
+            _exploredTex = new Texture2D(_w, _h, TextureFormat.R8, false, true)
             {
-                name = "FogOfWar",
-                filterMode = FilterMode.Bilinear,
-                wrapMode = TextureWrapMode.Clamp
+                name = "FogExplored", filterMode = FilterMode.Bilinear, wrapMode = TextureWrapMode.Clamp
             };
-            _tex.SetPixelData(_pixels, 0);
-            _tex.Apply(false);
+            _exploredTex.SetPixelData(_pixels, 0);
+            _exploredTex.Apply(false);
+            AllocateRays();
 
-            Shader.SetGlobalTexture(FogTexId, _tex);
+            Shader.SetGlobalTexture(FogTexId, _exploredTex);
             Shader.SetGlobalVector(FogParamsId, new Vector4(worldOrigin.x, worldOrigin.y,
                 1f / (_w * cellSize), 1f / (_h * cellSize)));
-            Shader.SetGlobalFloat(FogExploredId, exploredLevel);
             Shader.SetGlobalFloat(FogEnabledId, 1f);
             _timer = 0f;
             _curCone = coneAngle;
             _curRadius = viewRadius;
         }
 
+        void AllocateRays()
+        {
+            if (_raysTex) Destroy(_raysTex);
+            _hit = new float[rayCount];
+            _raysTex = new Texture2D(rayCount, 1, TextureFormat.RFloat, false, true)
+            {
+                name = "FogRays", filterMode = FilterMode.Point, wrapMode = TextureWrapMode.Repeat
+            };
+            Shader.SetGlobalTexture(FogRaysId, _raysTex);
+        }
+
         void OnDisable()
         {
             Shader.SetGlobalFloat(FogEnabledId, 0f);
-            if (_tex) Destroy(_tex);
+            if (_exploredTex) Destroy(_exploredTex);
+            if (_raysTex) Destroy(_raysTex);
         }
 
         void LateUpdate()
         {
             if (!viewer) return;
             if (!_controller) _controller = viewer.GetComponent<IsoPlayerController>();
+            if (_hit == null || _hit.Length != rayCount) AllocateRays();
 
             float wantCone = coneAngle, wantRadius = viewRadius;
             if (_controller && _controller.IsAiming) { wantCone = aimConeAngle; wantRadius = aimViewRadius; }
@@ -118,48 +142,64 @@ namespace Survival.Fog
             _curCone = Mathf.Lerp(_curCone, wantCone, k);
             _curRadius = Mathf.Lerp(_curRadius, wantRadius, k);
 
+            Vector3 eye = viewer.position + Vector3.up * eyeHeight;
+            CastRays(eye);
+
+            Vector3 fwd = viewer.forward;
+            float facing = Mathf.Atan2(fwd.z, fwd.x);
+            Shader.SetGlobalVector(FogEyeId, new Vector4(eye.x, eye.y, eye.z, facing));
+            Shader.SetGlobalVector(FogConeId, new Vector4(_curCone * 0.5f * Mathf.Deg2Rad, _curRadius,
+                peripheralAngle * 0.5f * Mathf.Deg2Rad, peripheralRadius));
+            Shader.SetGlobalVector(FogCone2Id, new Vector4(awarenessRadius, peripheralLevel,
+                Mathf.Max(0.001f, coneEdgeSoftness * Mathf.Deg2Rad), rayCount));
+            Shader.SetGlobalVector(FogEdgeId, new Vector4(Mathf.Max(0.01f, rangeEdgeSoftness), wallMargin, 0, 0));
+            Shader.SetGlobalFloat(FogExploredId, exploredLevel);
+
             _timer -= Time.deltaTime;
             if (_timer <= 0f)
             {
-                _timer = updateInterval;
-                ComputeVisibility();
+                _timer = exploredInterval;
+                UpdateGrid(eye, facing);
             }
 
-            float step = fadeSpeed * Time.deltaTime;
-            for (int i = 0; i < _value.Length; i++)
+            float step = exploreFadeSpeed * Time.deltaTime;
+            for (int i = 0; i < _explored.Length; i++)
             {
-                _value[i] = Mathf.MoveTowards(_value[i], _target[i], step);
-                _pixels[i] = (byte)(_value[i] * 255f);
+                _explored[i] = Mathf.MoveTowards(_explored[i], _seen[i] ? 1f : 0f, step);
+                _pixels[i] = (byte)(_explored[i] * 255f);
             }
-            _tex.SetPixelData(_pixels, 0);
-            _tex.Apply(false);
-            Shader.SetGlobalFloat(FogExploredId, exploredLevel);
+            _exploredTex.SetPixelData(_pixels, 0);
+            _exploredTex.Apply(false);
         }
 
-        void ComputeVisibility()
-        {
-            if (_hit.Length != rayCount) _hit = new float[rayCount];
+        float MaxRange => Mathf.Max(_curRadius, peripheralRadius, awarenessRadius);
 
-            float maxRange = Mathf.Max(_curRadius, peripheralRadius, awarenessRadius);
-            Vector3 eye = viewer.position + Vector3.up * eyeHeight;
+        void CastRays(Vector3 eye)
+        {
+            float maxRange = MaxRange;
             float twoPi = Mathf.PI * 2f;
             for (int r = 0; r < rayCount; r++)
             {
+                // Ray r points at angle ((r + 0.5) / N) * 2PI - PI, matching the shader's lookup.
                 float a = (r + 0.5f) / rayCount * twoPi - Mathf.PI;
                 var dir = new Vector3(Mathf.Cos(a), 0f, Mathf.Sin(a));
                 _hit[r] = Physics.Raycast(eye, dir, out RaycastHit h, maxRange, occluders, QueryTriggerInteraction.Ignore)
                     ? h.distance
                     : maxRange;
             }
+            _raysTex.SetPixelData(_hit, 0);
+            _raysTex.Apply(false);
+        }
 
-            Vector3 fwd = viewer.forward;
-            float facing = Mathf.Atan2(fwd.z, fwd.x) * Mathf.Rad2Deg;
-            float halfCone = _curCone * 0.5f, halfPeri = peripheralAngle * 0.5f;
-            float soft = Mathf.Max(0.01f, coneSoftness);
-            float edge = Mathf.Max(0.01f, _curRadius * 0.15f);
-            float periEdge = Mathf.Max(0.01f, peripheralRadius * 0.25f);
-
+        /// <summary>Same rules as the shader, per grid cell: marks explored ground and keeps a CPU copy.</summary>
+        void UpdateGrid(Vector3 eye, float facing)
+        {
+            float maxRange = MaxRange;
+            float twoPi = Mathf.PI * 2f;
+            float halfCone = _curCone * 0.5f * Mathf.Deg2Rad;
+            float halfPeri = peripheralAngle * 0.5f * Mathf.Deg2Rad;
             float ex = eye.x, ez = eye.z;
+
             for (int y = 0; y < _h; y++)
             {
                 float cz = worldOrigin.y + (y + 0.5f) * cellSize - ez;
@@ -172,38 +212,36 @@ namespace Survival.Fog
                     float vis = 0f;
                     if (d < maxRange)
                     {
-                        float a = Mathf.Atan2(cz, cx); // -PI..PI
-                        int r = Mathf.FloorToInt((a + Mathf.PI) / twoPi * rayCount);
-                        if (r >= rayCount) r = rayCount - 1;
-                        if (d <= _hit[r] + wallMargin)
+                        float a = Mathf.Atan2(cz, cx);
+                        float u = (a + Mathf.PI) / twoPi * rayCount - 0.5f;
+                        int r0 = Mathf.FloorToInt(u);
+                        float t = u - r0;
+                        r0 = (r0 % rayCount + rayCount) % rayCount;
+                        int r1 = (r0 + 1) % rayCount;
+                        float hit = Mathf.Lerp(_hit[r0], _hit[r1], t);
+                        if (d <= hit + wallMargin)
                         {
-                            float off = Mathf.Abs(Mathf.DeltaAngle(facing, a * Mathf.Rad2Deg));
-                            // Main cone: full detail, full range.
-                            float cone = Mathf.Clamp01((halfCone + soft * 0.5f - off) / soft)
-                                       * Mathf.Clamp01((_curRadius - d) / edge);
-                            // Peripheral edges: dimmer, shorter range.
-                            float peri = Mathf.Clamp01((halfPeri + soft * 0.5f - off) / soft)
-                                       * Mathf.Clamp01((peripheralRadius - d) / periEdge) * peripheralLevel;
-                            // Close awareness all around (you'd hear someone right behind you).
-                            float near = Mathf.Clamp01((awarenessRadius - d) / 0.4f);
+                            float off = Mathf.Abs(Mathf.DeltaAngle(facing * Mathf.Rad2Deg, a * Mathf.Rad2Deg)) * Mathf.Deg2Rad;
+                            float cone = (off <= halfCone && d <= _curRadius) ? 1f : 0f;
+                            float peri = (off <= halfPeri && d <= peripheralRadius) ? peripheralLevel : 0f;
+                            float near = d <= awarenessRadius ? 1f : 0f;
                             vis = Mathf.Max(cone, Mathf.Max(peri, near));
                         }
                     }
-
-                    if (vis > 0.5f) _explored[i] = true;
-                    float baseLevel = _explored[i] ? exploredLevel : 0f;
-                    _target[i] = Mathf.Max(baseLevel, vis);
+                    _vis[i] = vis;
+                    if (vis > 0.3f) _seen[i] = true;
                 }
             }
         }
 
-        /// <summary>0 = unseen, exploredLevel = remembered, 1 = in sight.</summary>
+        /// <summary>0 = unseen, exploredLevel = remembered, 1 = in sight (peripheral gives peripheralLevel).</summary>
         public float SampleVisibility(Vector3 worldPos)
         {
             int x = Mathf.FloorToInt((worldPos.x - worldOrigin.x) / cellSize);
             int y = Mathf.FloorToInt((worldPos.z - worldOrigin.y) / cellSize);
-            if (x < 0 || y < 0 || x >= _w || y >= _h || _value == null) return 0f;
-            return _value[y * _w + x];
+            if (x < 0 || y < 0 || x >= _w || y >= _h || _vis == null) return 0f;
+            int i = y * _w + x;
+            return Mathf.Max(_vis[i], _explored[i] * exploredLevel);
         }
 
         void OnDrawGizmosSelected()

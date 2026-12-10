@@ -115,7 +115,7 @@ namespace Survival.EditorTools
             fog.viewer = player.transform;
             fog.worldOrigin = new Vector2(-1.5f, -1.5f);
             fog.worldSize = new Vector2(X(1238) + 3f, Z(145) + 3f);
-            fog.cellSize = 0.15f;
+            fog.cellSize = 0.1f;
 
             BuildUI();
 
