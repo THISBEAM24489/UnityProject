@@ -42,8 +42,8 @@ namespace Survival.Fog
         public float sprintConeAngle = 90f;
         public float aimConeAngle = 60f;
         public float aimViewRadius = 18f;
-        [Tooltip("Width of the cone's drawn side edge, in degrees (visual only: what counts as seen keeps a sharp edge).")]
-        public float coneEdgeSoftness = 6f;
+        [Tooltip("Width of the cone's side edge, in degrees. Small = sharp flashlight edge.")]
+        public float coneEdgeSoftness = 1.5f;
         [Tooltip("Width of the fade at the end of the beam, in metres.")]
         public float rangeEdgeSoftness = 0.4f;
         [Tooltip("How fast the cone widens/narrows when sprinting or aiming starts and stops.")]
@@ -68,15 +68,13 @@ namespace Survival.Fog
 
         [Header("Look: how dark the fog is")]
         [Tooltip("Brightness of explored (remembered) areas: 0 = black, 1 = as bright as in sight.")]
-        [Range(0f, 1f)] public float memoryBrightness = 0.3f;
+        [Range(0f, 1f)] public float memoryBrightness = 0.08f;
         [Tooltip("How grey remembered areas look: 0 = full colour, 1 = fully grey.")]
-        [Range(0f, 1f)] public float memoryDesaturation = 0.9f;
+        [Range(0f, 1f)] public float memoryDesaturation = 1f;
         [Tooltip("Extra darkening of remembered walls vs floors: 1 = same as floors, lower = darker walls.")]
-        [Range(0f, 1f)] public float memoryWallBrightness = 0.75f;
+        [Range(0f, 1f)] public float memoryWallBrightness = 0.6f;
         [Tooltip("Brightness of never-seen areas, drawn the same way as remembered areas (grey, darker walls). 0 = black.")]
-        [Range(0f, 1f)] public float unseenBrightness = 0.2f;
-        [Tooltip("Colour of unseen and remembered areas (multiplies their grey). Cold blue-grey reads as night.")]
-        public Color fogTint = new Color(0.72f, 0.82f, 1f);
+        [Range(0f, 1f)] public float unseenBrightness = 0.02f;
         [Tooltip("Extra tint added to never-seen areas (black = none).")]
         public Color unseenColor = Color.black;
         [Tooltip("Faint outline on never-seen wall tops so the floor plan stays readable (0 = off).")]
@@ -102,7 +100,6 @@ namespace Survival.Fog
         static readonly int FogEdgeId = Shader.PropertyToID("_FogEdge");
         static readonly int FogLookId = Shader.PropertyToID("_FogLook");
         static readonly int FogUnseenId = Shader.PropertyToID("_FogUnseen");
-        static readonly int FogTintId = Shader.PropertyToID("_FogTint");
 
         /// <summary>Memory of one storey.</summary>
         class FloorMem
@@ -254,7 +251,6 @@ namespace Survival.Fog
             Shader.SetGlobalFloat(FogExploredId, ExploredLevel);
             Shader.SetGlobalVector(FogLookId, new Vector4(memoryBrightness, memoryDesaturation, memoryWallBrightness, unseenWallTopOutline));
             Shader.SetGlobalVector(FogUnseenId, new Vector4(unseenColor.r, unseenColor.g, unseenColor.b, unseenBrightness));
-            Shader.SetGlobalVector(FogTintId, fogTint);
 
             _timer -= Time.deltaTime;
             if (_timer <= 0f)

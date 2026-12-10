@@ -45,7 +45,7 @@ namespace Survival.CameraRig
         void OnDisable()
         {
             Shader.SetGlobalFloat(CutEnabledId, 0f);
-            foreach (var r in _fades.Keys) if (r) { r.GetPropertyBlock(_mpb); _mpb.SetFloat(FadeId, 0f); r.SetPropertyBlock(_mpb); }
+            foreach (var r in _fades.Keys) if (r) r.SetPropertyBlock(null);
             _fades.Clear();
         }
 
@@ -94,9 +94,7 @@ namespace Survival.CameraRig
                 _fades[r] = v;
                 if (v <= 0f && targetFade <= 0f)
                 {
-                    r.GetPropertyBlock(_mpb);          // keep other values (storey dissolve)
-                    _mpb.SetFloat(FadeId, 0f);
-                    r.SetPropertyBlock(_mpb);
+                    r.SetPropertyBlock(null);
                     _done.Add(r);
                     continue;
                 }

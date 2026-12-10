@@ -10,8 +10,6 @@ using UnityEngine;
 using UnityEngine.EventSystems;
 using UnityEngine.InputSystem.OnScreen;
 using UnityEngine.InputSystem.UI;
-using UnityEngine.Rendering;
-using UnityEngine.Rendering.Universal;
 using UnityEngine.SceneManagement;
 using UnityEngine.UI;
 
@@ -82,19 +80,11 @@ namespace Survival.EditorTools
 
             var scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
 
-            // Night: dim cold moonlight and ambient; the flashlight does the real lighting.
-            var lightGo = new GameObject("Moon");
+            var lightGo = new GameObject("Sun");
             var light = lightGo.AddComponent<Light>();
             light.type = LightType.Directional;
-            light.color = new Color(0.55f, 0.65f, 0.9f);
-            light.intensity = 0.45f;
+            light.intensity = 1.1f;
             light.shadows = LightShadows.None;
-            var ambient = new Color(0.2f, 0.23f, 0.32f);
-            RenderSettings.ambientMode = AmbientMode.Flat;
-            RenderSettings.ambientLight = ambient;
-            var sh = new SphericalHarmonicsL2();
-            sh.AddAmbientLight(ambient);
-            RenderSettings.ambientProbe = sh;
             lightGo.transform.rotation = Quaternion.Euler(55f, -35f, 0f);
 
             var house = new GameObject("House").transform;
@@ -129,14 +119,6 @@ namespace Survival.EditorTools
             var nose = Box("Facing", visual, new Vector3(0, 1.35f, 0.32f), new Vector3(0.2f, 0.12f, 0.25f), _accent);
             Object.DestroyImmediate(nose.GetComponent<Collider>());
             nose.layer = 2;
-            // The player's own body must not shadow its flashlight.
-            body.GetComponent<Renderer>().shadowCastingMode = ShadowCastingMode.Off;
-            nose.GetComponent<Renderer>().shadowCastingMode = ShadowCastingMode.Off;
-            var torch = new GameObject("Flashlight") { layer = 2 };
-            torch.transform.SetParent(player.transform, false);
-            torch.transform.localPosition = new Vector3(0f, 1.3f, 0.35f);
-            torch.AddComponent<Light>();
-            torch.AddComponent<Flashlight>().isLocalPlayer = true;
             var controller = player.AddComponent<IsoPlayerController>();
             controller.visual = visual;
             var interactor = player.AddComponent<PlayerInteractor>();
@@ -163,12 +145,6 @@ namespace Survival.EditorTools
             follow.target = player.transform;
             follow.Snap();
             camGo.AddComponent<OccluderFader>().target = player.transform;
-            var camData = camGo.AddComponent<UniversalAdditionalCameraData>();
-            camData.renderPostProcessing = true;
-            camData.renderShadows = true;
-            var grade = new GameObject("NightGrade").AddComponent<Volume>();
-            grade.isGlobal = true;
-            grade.sharedProfile = NightGradeProfile();
             controller.cameraTransform = camGo.transform;
 
             // Fog of war
@@ -898,35 +874,6 @@ namespace Survival.EditorTools
             m.SetColor("_BaseColor", c);
             EditorUtility.SetDirty(m);
             return m;
-        }
-
-        /// <summary>
-        /// Cold night colour grade: ACES, desaturated, cool white balance, bloom for the flashlight
-        /// hotspot and a light film grain. Saved as an asset so it can be tweaked in the Inspector.
-        /// </summary>
-        static VolumeProfile NightGradeProfile()
-        {
-            string path = Root + "/Settings/NightGrade.asset";
-            Directory(Root + "/Settings");
-            AssetDatabase.DeleteAsset(path);
-            var profile = ScriptableObject.CreateInstance<VolumeProfile>();
-            AssetDatabase.CreateAsset(profile, path);
-            T Add<T>() where T : VolumeComponent { var c = profile.Add<T>(true); c.name = typeof(T).Name; AssetDatabase.AddObjectToAsset(c, profile); return c; }
-            Add<Tonemapping>().mode.Override(TonemappingMode.ACES);
-            var adj = Add<ColorAdjustments>();
-            adj.saturation.Override(-50f);
-            adj.postExposure.Override(0.3f);
-            Add<WhiteBalance>().temperature.Override(-25f);
-            var bloom = Add<Bloom>();
-            bloom.threshold.Override(0.9f);
-            bloom.intensity.Override(0.8f);
-            bloom.scatter.Override(0.65f);
-            var grain = Add<FilmGrain>();
-            grain.type.Override(FilmGrainLookup.Thin1);
-            grain.intensity.Override(0.2f);
-            EditorUtility.SetDirty(profile);
-            AssetDatabase.SaveAssets();
-            return profile;
         }
 
         static Material GlassMat(Shader shader)
