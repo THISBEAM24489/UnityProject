@@ -149,7 +149,9 @@ Shader "Survival/FogLit"
                     // Faces nearer than the hit (furniture, the player) stay lit either way.
                     float2 toEye = normalize(_FogEye.xz - i.positionWS.xz + 1e-5);
                     float sideLen = length(n.xz);
-                    float facingEye = sideLen > 0.3 ? dot(n.xz / sideLen, toEye) : 1.0;
+                    // Flat surfaces get the margin only when raised (wall and prop tops), so ground just
+                    // outside a wall does not light up.
+                    float facingEye = sideLen > 0.3 ? dot(n.xz / sideLen, toEye) : step(0.5, i.positionWS.y);
                     half sight = SightAt(i.positionWS, smoothstep(-0.05, 0.1, facingEye));
                     half f = max(sight, explored * _FogExplored);
 

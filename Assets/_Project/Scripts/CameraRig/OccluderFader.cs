@@ -5,8 +5,9 @@ namespace Survival.CameraRig
 {
     /// <summary>
     /// Fades walls and tall props that actually hide the target from the camera.
-    /// Each frame a few sphere casts run from the target's body back along the camera's view
-    /// direction (orthographic, so view rays are parallel). Renderers whose colliders are hit get a
+    /// Each frame a few sphere casts run along the camera's view direction (orthographic, so view
+    /// rays are parallel) from far on the camera side down to the target's body. Casting toward the
+    /// target means walls the player is pressed against (corners) are found too. Renderers whose colliders are hit get a
     /// smooth see-through fade near the target; everything else stays solid.
     /// Visual only: colliders, movement and fog-of-war line of sight are unchanged.
     /// </summary>
@@ -62,12 +63,15 @@ namespace Survival.CameraRig
             foreach (float h in probeHeights)
             {
                 Vector3 origin = target.position + Vector3.up * h;
-                int n = Physics.SphereCastNonAlloc(origin, probeRadius, back, _hits, castDistance,
+                Vector3 start = origin + back * castDistance;
+                int n = Physics.SphereCastNonAlloc(start, probeRadius, -back, _hits, castDistance,
                     occluderLayers, QueryTriggerInteraction.Ignore);
                 for (int i = 0; i < n; i++)
                 {
                     var hit = _hits[i];
-                    if (hit.distance <= 0f) continue; // overlapping at start: touching, not hiding
+                    if (hit.distance <= 0f) continue;
+                    // Only things between the camera and the body, not walls behind the player.
+                    if (Vector3.Dot(hit.point - origin, back) < 0.05f) continue;
                     if (hit.collider.transform.IsChildOf(target)) continue;
                     if (hit.point.y < target.position.y + keepHeight && hit.collider.bounds.max.y < target.position.y + keepHeight)
                         continue; // low prop, never hides the body
