@@ -58,7 +58,18 @@ namespace Survival.Fog
         public float wallMargin = 0.3f;
         public LayerMask occluders = ~(1 << 2); // everything except Ignore Raycast (player)
 
-        [Header("Look")]
+        [Header("Look: how dark the fog is")]
+        [Tooltip("Brightness of explored (remembered) areas: 0 = black, 1 = as bright as in sight.")]
+        [Range(0f, 1f)] public float memoryBrightness = 0.32f;
+        [Tooltip("How grey remembered areas look: 0 = full colour, 1 = fully grey.")]
+        [Range(0f, 1f)] public float memoryDesaturation = 0.7f;
+        [Tooltip("Extra darkening of remembered walls vs floors: 1 = same as floors, lower = darker walls.")]
+        [Range(0f, 1f)] public float memoryWallBrightness = 0.6f;
+        [Tooltip("Colour of never-seen areas.")]
+        public Color unseenColor = new Color(0.015f, 0.016f, 0.022f);
+        [Tooltip("Faint outline on never-seen wall tops so the floor plan stays readable (0 = off).")]
+        [Range(0f, 0.5f)] public float unseenWallTopOutline = 0.08f;
+        [Tooltip("Where remembered sits between never-seen (0) and in sight (1). Mostly affects the blend.")]
         [Range(0f, 1f)] public float exploredLevel = 0.3f;
         [Tooltip("How fast newly explored ground fades in from black.")]
         public float exploreFadeSpeed = 4f;
@@ -72,6 +83,8 @@ namespace Survival.Fog
         static readonly int FogConeId = Shader.PropertyToID("_FogCone");
         static readonly int FogCone2Id = Shader.PropertyToID("_FogCone2");
         static readonly int FogEdgeId = Shader.PropertyToID("_FogEdge");
+        static readonly int FogLookId = Shader.PropertyToID("_FogLook");
+        static readonly int FogUnseenId = Shader.PropertyToID("_FogUnseen");
 
         Texture2D _exploredTex;
         Texture2D _raysTex;
@@ -160,6 +173,8 @@ namespace Survival.Fog
                 Mathf.Max(0.001f, coneEdgeSoftness * Mathf.Deg2Rad), rayCount));
             Shader.SetGlobalVector(FogEdgeId, new Vector4(Mathf.Max(0.01f, rangeEdgeSoftness), wallMargin, 0, 0));
             Shader.SetGlobalFloat(FogExploredId, exploredLevel);
+            Shader.SetGlobalVector(FogLookId, new Vector4(memoryBrightness, memoryDesaturation, memoryWallBrightness, unseenWallTopOutline));
+            Shader.SetGlobalColor(FogUnseenId, unseenColor);
 
             _timer -= Time.deltaTime;
             if (_timer <= 0f)
