@@ -65,7 +65,9 @@ namespace Survival.Fog
         [Range(0f, 1f)] public float memoryDesaturation = 1f;
         [Tooltip("Extra darkening of remembered walls vs floors: 1 = same as floors, lower = darker walls.")]
         [Range(0f, 1f)] public float memoryWallBrightness = 0.6f;
-        [Tooltip("Colour of never-seen areas.")]
+        [Tooltip("Brightness of never-seen areas, drawn the same way as remembered areas (grey, darker walls). 0 = black.")]
+        [Range(0f, 1f)] public float unseenBrightness = 0.02f;
+        [Tooltip("Extra tint added to never-seen areas (black = none).")]
         public Color unseenColor = Color.black;
         [Tooltip("Faint outline on never-seen wall tops so the floor plan stays readable (0 = off).")]
         [Range(0f, 0.5f)] public float unseenWallTopOutline = 0.016f;
@@ -174,7 +176,7 @@ namespace Survival.Fog
             Shader.SetGlobalVector(FogEdgeId, new Vector4(Mathf.Max(0.01f, rangeEdgeSoftness), wallMargin, 0, 0));
             Shader.SetGlobalFloat(FogExploredId, exploredLevel);
             Shader.SetGlobalVector(FogLookId, new Vector4(memoryBrightness, memoryDesaturation, memoryWallBrightness, unseenWallTopOutline));
-            Shader.SetGlobalColor(FogUnseenId, unseenColor);
+            Shader.SetGlobalVector(FogUnseenId, new Vector4(unseenColor.r, unseenColor.g, unseenColor.b, unseenBrightness));
 
             _timer -= Time.deltaTime;
             if (_timer <= 0f)

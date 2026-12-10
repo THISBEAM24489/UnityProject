@@ -76,7 +76,7 @@ Shader "Survival/FogLit"
             float4 _FogCone2;    // x = awareness radius, y = peripheral level, z = cone edge width (rad), w = ray count
             float4 _FogEdge;     // x = range edge width (m), y = wall margin (m)
             float4 _FogLook;     // x = memory brightness, y = memory desaturation, z = memory wall brightness, w = unseen wall-top outline
-            float4 _FogUnseen;   // never-seen colour
+            float4 _FogUnseen;   // rgb = never-seen tint, a = never-seen brightness
 
             // 0..1 how much of this point is in sight right now (peripheral gives _FogCone2.y).
             float SightAt(float3 positionWS)
@@ -145,13 +145,14 @@ Shader "Survival/FogLit"
 
                     half f = max(SightAt(i.positionWS), explored * _FogExplored);
 
-                    // Wall tops keep a faint outline so the floor plan stays readable.
-                    half top = step(0.9, n.y) * step(1.5, i.positionWS.y);
-                    half3 unseen = _FogUnseen.rgb + top * _FogLook.w * half3(0.875, 0.94, 1.125);
+                    // Never-seen and remembered areas share one look (grey, walls darker than floors);
+                    // only the brightness differs. Wall tops keep an optional faint outline.
                     half grey = dot(lit, half3(0.299, 0.587, 0.114));
-                    half3 memory = lerp(lit, grey.xxx * half3(0.85, 0.9, 1.05), _FogLook.y) * _FogLook.x;
-                    // Remembered walls sit back further than floors so the lit beam stays the focus.
-                    memory *= lerp(1.0, _FogLook.z, 1.0 - abs(n.y));
+                    half3 dimmed = lerp(lit, grey.xxx * half3(0.85, 0.9, 1.05), _FogLook.y);
+                    dimmed *= lerp(1.0, _FogLook.z, 1.0 - abs(n.y));
+                    half3 memory = dimmed * _FogLook.x;
+                    half top = step(0.9, n.y) * step(1.5, i.positionWS.y);
+                    half3 unseen = _FogUnseen.rgb + dimmed * _FogUnseen.a + top * _FogLook.w * half3(0.875, 0.94, 1.125);
 
                     half e = max(_FogExplored, 0.01);
                     lit = f < e
