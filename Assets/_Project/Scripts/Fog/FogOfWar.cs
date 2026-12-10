@@ -75,6 +75,10 @@ namespace Survival.Fog
         [Range(0f, 1f)] public float exploredLevel = 0.3f;
         [Tooltip("How fast newly explored ground fades in from black.")]
         public float exploreFadeSpeed = 4f;
+        [Tooltip("Seconds an area stays remembered after you last saw it (0 = remember forever).")]
+        public float memoryDuration = 30f;
+        [Tooltip("Seconds a forgotten area takes to fade from remembered back to never-seen.")]
+        public float memoryFadeOutTime = 10f;
 
         static readonly int FogTexId = Shader.PropertyToID("_FogTex");
         static readonly int FogRaysId = Shader.PropertyToID("_FogRays");
@@ -94,6 +98,7 @@ namespace Survival.Fog
         float[] _vis;        // CPU copy of "in sight" per cell, for gameplay queries
         float[] _explored;   // 0..1, fades in
         bool[] _seen;
+        float[] _lastSeen;   // Time.time the cell was last in sight
         byte[] _pixels;
         int _w, _h;
         float _timer;
@@ -110,6 +115,7 @@ namespace Survival.Fog
             _vis = new float[n];
             _explored = new float[n];
             _seen = new bool[n];
+            _lastSeen = new float[n];
             _pixels = new byte[n];
 
             _exploredTex = new Texture2D(_w, _h, TextureFormat.R8, false, true)
@@ -185,10 +191,20 @@ namespace Survival.Fog
                 UpdateGrid(eye, facing);
             }
 
-            float step = exploreFadeSpeed * Time.deltaTime;
+            float stepIn = exploreFadeSpeed * Time.deltaTime;
+            float stepOut = Time.deltaTime / Mathf.Max(0.01f, memoryFadeOutTime);
+            float forgetBefore = Time.time - memoryDuration;
+            bool forgets = memoryDuration > 0f;
             for (int i = 0; i < _explored.Length; i++)
             {
-                _explored[i] = Mathf.MoveTowards(_explored[i], _seen[i] ? 1f : 0f, step);
+                // Remembered for memoryDuration after last seen, then slowly fades back to never-seen.
+                if (_seen[i] && forgets && _lastSeen[i] < forgetBefore)
+                {
+                    _explored[i] = Mathf.MoveTowards(_explored[i], 0f, stepOut);
+                    if (_explored[i] <= 0f) _seen[i] = false;
+                }
+                else
+                    _explored[i] = Mathf.MoveTowards(_explored[i], _seen[i] ? 1f : 0f, stepIn);
                 _pixels[i] = (byte)(_explored[i] * 255f);
             }
             _exploredTex.SetPixelData(_pixels, 0);
@@ -252,7 +268,7 @@ namespace Survival.Fog
                     float cx = worldOrigin.x + (x + 0.5f) * cellSize - ex;
                     float vis = SightOffset(cx, cz, facing);
                     _vis[i] = vis;
-                    if (vis > 0.3f) _seen[i] = true;
+                    if (vis > 0.3f) { _seen[i] = true; _lastSeen[i] = Time.time; }
                 }
             }
         }
@@ -262,6 +278,15 @@ namespace Survival.Fog
         {
             if (!viewer || _hit == null) return 0f;
             return SightOffset(worldPos.x - _eye.x, worldPos.z - _eye.z, _facing);
+        }
+
+        /// <summary>How strongly a point is remembered (0 = never seen or forgotten, 1 = remembered).</summary>
+        public float Memory(Vector3 worldPos)
+        {
+            int x = Mathf.FloorToInt((worldPos.x - worldOrigin.x) / cellSize);
+            int y = Mathf.FloorToInt((worldPos.z - worldOrigin.y) / cellSize);
+            if (x < 0 || y < 0 || x >= _w || y >= _h || _explored == null) return 0f;
+            return _explored[y * _w + x];
         }
 
         /// <summary>0 = unseen, exploredLevel = remembered, 1 = in sight (peripheral gives peripheralLevel).</summary>

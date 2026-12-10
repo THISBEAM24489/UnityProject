@@ -5,8 +5,8 @@ namespace Survival.Fog
     /// <summary>
     /// Hides an object's renderers when the player cannot see it.
     /// - Dynamic (enemies, anything that moves): visible only while in sight.
-    /// - Static (loot, items): appears once seen and then stays where it was last seen; the fog
-    ///   shader keeps it dim while it is only remembered.
+    /// - Static (loot, items): appears once seen and stays while its spot is remembered; the fog
+    ///   shader keeps it dim. It hides again once the memory of that spot fades out.
     /// </summary>
     public class FogHideable : MonoBehaviour
     {
@@ -37,6 +37,7 @@ namespace Survival.Fog
             if (!_fog) { Set(true); return; }
             IsSeen = _fog.InSight(transform.position + Vector3.up * checkHeight) >= threshold;
             if (IsSeen) _everSeen = true;
+            else if (_everSeen && _fog.Memory(transform.position) < 0.5f) _everSeen = false;
             Set(mode == Mode.Dynamic ? IsSeen : _everSeen);
         }
 
