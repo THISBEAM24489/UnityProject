@@ -17,6 +17,7 @@ Shader "Survival/FogLit"
         [Toggle] _NoCut ("Never fade", Float) = 0
         [HideInInspector] _Fade ("Occluder fade", Range(0, 1)) = 0
         [HideInInspector] _Dissolve ("Storey dissolve", Range(0, 1)) = 0
+        [HideInInspector] _FogOverride ("Building exterior fog (-1 = per pixel)", Float) = -1
         [Enum(UnityEngine.Rendering.BlendMode)] _SrcBlend ("Src blend (glass: SrcAlpha)", Float) = 1
         [Enum(UnityEngine.Rendering.BlendMode)] _DstBlend ("Dst blend (glass: OneMinusSrcAlpha)", Float) = 0
         [Toggle] _ZWrite ("Depth write (off for glass)", Float) = 1
@@ -34,6 +35,7 @@ Shader "Survival/FogLit"
             float _NoCut;
             float _Fade;         // 0..1, set per renderer by OccluderFader when it hides the player
             float _Dissolve;     // 0..1, set per renderer by LevelVisibility when a storey or roof is cut away
+            float _FogOverride;  // >= 0: whole-building exterior value from BuildingExterior (1 lit, 0.3 remembered, 0 dark)
         CBUFFER_END
 
         float _CutEnabled;
@@ -191,6 +193,7 @@ Shader "Survival/FogLit"
 
                     }
                     half f = max(sight, explored * _FogExplored);
+                    if (_FogOverride >= 0.0) f = _FogOverride;   // building exterior shown as one piece
 
                     // Never-seen and remembered areas share one look (grey, walls darker than floors);
                     // only the brightness differs. Wall tops keep an optional faint outline.

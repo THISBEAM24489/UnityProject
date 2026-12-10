@@ -29,6 +29,7 @@ Material:
     - _Dissolve: 0
     - _DstBlend: 0
     - _Fade: 0
+    - _FogOverride: -1
     - _NoCut: 0
     - _SrcBlend: 1
     - _ZWrite: 1

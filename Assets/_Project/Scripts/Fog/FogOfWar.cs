@@ -560,6 +560,8 @@ namespace Survival.Fog
                 if (!c || !c.enabled || !c.gameObject.activeInHierarchy) continue;
                 var b = c.bounds;
                 if (eye.y > b.max.y + 3f || eye.y < b.min.y || b.SqrDistance(eye) > r2) continue;
+                // Thin posts and pillars don't cast floor shadows (gameplay line checks still see them).
+                if (b.size.x < 0.35f && b.size.z < 0.35f) continue;
                 // Height class: full cover always blocks, low cover only while crouched, the rest never.
                 // Cover below eye height on the viewer's storey is stretched up to the eye so the slice sees it.
                 float stretchTo = 0f;

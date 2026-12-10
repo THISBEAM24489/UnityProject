@@ -159,6 +159,7 @@ namespace Survival.EditorTools
 
             // One storey at a time: inside on the ground floor, the upper floor and roofs are hidden.
             var levels = house.gameObject.AddComponent<LevelVisibility>();
+            levels.gameObject.AddComponent<BuildingExterior>();
             levels.viewer = player.transform;
             foreach (var lv in Object.FindObjectsByType<LevelVisibility>(FindObjectsSortMode.None)) lv.viewer = player.transform;
             levels.levelHeight = Level2;
@@ -616,6 +617,7 @@ namespace Survival.EditorTools
             _baseY = Level2; Loot(actors, 470, 380); _baseY = 0f;
 
             var levels = house.gameObject.AddComponent<LevelVisibility>();
+            levels.gameObject.AddComponent<BuildingExterior>();
             levels.levelHeight = Level2;
             levels.groups = new[]
             {
