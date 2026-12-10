@@ -84,6 +84,7 @@ namespace Survival.EditorTools
 
             BuildFloors();
             BuildWalls();
+            _lipsTrimmed = TrimWallLips();
             BuildProps();
 
             // Player: feet at y=0, spawns in the foyer inside the front door.
@@ -142,7 +143,7 @@ namespace Survival.EditorTools
             Directory(Root + "/Scenes");
             EditorSceneManager.SaveScene(scene, ScenePath);
             AddToBuildSettings(ScenePath);
-            return $"Built {ScenePath}: {_walls.childCount} wall pieces, {_props.childCount} props, {_doorCount} doors, house {X(1238):F2} x {Z(145):F2} m";
+            return $"Built {ScenePath}: {_walls.childCount} wall pieces ({_lipsTrimmed} lips trimmed), {_props.childCount} props, {_doorCount} doors, house {X(1238):F2} x {Z(145):F2} m";
         }
 
         // ---------------------------------------------------------------- layout (plan pixels)
@@ -376,6 +377,54 @@ namespace Survival.EditorTools
                 cur = Mathf.Max(cur, b);
             }
             if (end > cur) yield return (cur, end);
+        }
+
+        static int _lipsTrimmed;
+
+        /// <summary>
+        /// Wall ends are stretched by half their own thickness to close corners. Where a thick wall
+        /// ends against a thinner one, that leaves the thick wall poking a few centimetres past the
+        /// thin wall's face. Seen along the face, that lip blocks the view and casts a long shadow,
+        /// so each end is trimmed back to flush with the wall it runs into.
+        /// </summary>
+        static int TrimWallLips()
+        {
+            var pieces = new List<Transform>();
+            foreach (Transform t in _walls) if (t.localScale.y >= 2f) pieces.Add(t);
+            int trimmed = 0;
+            foreach (var a in pieces)
+            {
+                Vector3 sa = a.localScale, pa = a.localPosition;
+                if (Mathf.Abs(sa.x - sa.z) < 0.05f) continue;          // posts
+                int ax = sa.x > sa.z ? 0 : 2, cr = 2 - ax;
+                foreach (int dir in new[] { -1, 1 })
+                {
+                    float end = pa[ax] + dir * sa[ax] * 0.5f;
+                    float trim = 0f;
+                    foreach (var b in pieces)
+                    {
+                        if (b == a) continue;
+                        Vector3 sb = b.localScale, pb = b.localPosition;
+                        if (sb[cr] <= sb[ax]) continue;                    // b must run across a
+                        // b covers most of a's width (an L corner overlaps only part of it)
+                        float crossOverlap = Mathf.Min(pa[cr] + sa[cr] * 0.5f, pb[cr] + sb[cr] * 0.5f)
+                                           - Mathf.Max(pa[cr] - sa[cr] * 0.5f, pb[cr] - sb[cr] * 0.5f);
+                        if (crossOverlap < sa[cr] * 0.5f) continue;
+                        float far = pb[ax] + dir * sb[ax] * 0.5f, near = pb[ax] - dir * sb[ax] * 0.5f;
+                        float over = (end - far) * dir;                    // how far a pokes past b
+                        // a must arrive from outside b (a real wall running into b), not be a short
+                        // jamb stub that starts inside b and ends at a door opening
+                        float otherEnd = pa[ax] - dir * sa[ax] * 0.5f;
+                        bool startsInB = (near - otherEnd) * dir > 0.15f && (end - near) * dir > 0f;
+                        if (over > 0.001f && over < 0.11f && startsInB) trim = Mathf.Max(trim, over);
+                    }
+                    if (trim <= 0f) continue;
+                    sa[ax] -= trim; pa[ax] -= dir * trim * 0.5f;
+                    a.localScale = sa; a.localPosition = pa;
+                    trimmed++;
+                }
+            }
+            return trimmed;
         }
 
         static GameObject Box(string name, Transform parent, Vector3 pos, Vector3 size, Material m,
