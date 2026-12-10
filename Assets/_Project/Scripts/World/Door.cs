@@ -19,6 +19,9 @@ namespace Survival.World
         public bool startOpen;
 
         public bool IsOpen { get; private set; }
+        [Tooltip("How far away opening or closing this door can be heard.")]
+        public float noiseRadius = 10f;
+
         public Vector3 Center => transform.position + panelDirection.normalized * (width * 0.5f) + Vector3.up * 1f;
 
         Quaternion _closed;
@@ -37,6 +40,7 @@ namespace Survival.World
         /// <summary>Open away from the given position, or close if already open.</summary>
         public void Toggle(Vector3 fromPosition)
         {
+            Noise.Emit(Center, noiseRadius, transform);
             if (IsOpen) { IsOpen = false; _targetAngle = 0f; return; }
             Vector3 d = panelDirection.normalized;
             Vector3 normal = Vector3.Cross(Vector3.up, d);

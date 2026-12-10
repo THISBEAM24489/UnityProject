@@ -11,6 +11,12 @@ namespace Survival.World
         public Vector3[] waypoints;
         public float speed = 1.4f;
         public float pause = 1f;
+        [Tooltip("Seconds between footstep noises while walking.")]
+        public float stepInterval = 0.55f;
+        [Tooltip("How far away footsteps can be heard.")]
+        public float stepNoiseRadius = 7f;
+
+        float _stepTimer;
 
         int _index;
         int _dir = 1;
@@ -30,6 +36,8 @@ namespace Survival.World
                 _wait = pause;
                 return;
             }
+            _stepTimer -= Time.deltaTime;
+            if (_stepTimer <= 0f) { _stepTimer = stepInterval; Noise.Emit(transform.position, stepNoiseRadius, transform); }
             Vector3 step = Vector3.ClampMagnitude(to, speed * Time.deltaTime);
             transform.position += step;
             transform.rotation = Quaternion.Slerp(transform.rotation, Quaternion.LookRotation(to.normalized), 8f * Time.deltaTime);

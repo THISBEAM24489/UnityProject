@@ -15,6 +15,9 @@ Shader "Survival/FogLit"
         _BaseColor ("Color", Color) = (0.75, 0.75, 0.75, 1)
         [Toggle] _NoCut ("Never fade", Float) = 0
         [HideInInspector] _Fade ("Occluder fade", Range(0, 1)) = 0
+        [Enum(UnityEngine.Rendering.BlendMode)] _SrcBlend ("Src blend (glass: SrcAlpha)", Float) = 1
+        [Enum(UnityEngine.Rendering.BlendMode)] _DstBlend ("Dst blend (glass: OneMinusSrcAlpha)", Float) = 0
+        [Toggle] _ZWrite ("Depth write (off for glass)", Float) = 1
     }
 
     SubShader
@@ -59,6 +62,8 @@ Shader "Survival/FogLit"
         {
             Name "ForwardLit"
             Tags { "LightMode" = "UniversalForward" }
+            Blend [_SrcBlend] [_DstBlend]
+            ZWrite [_ZWrite]
 
             HLSLPROGRAM
             #pragma vertex vert
@@ -174,7 +179,7 @@ Shader "Survival/FogLit"
                         ? lerp(unseen, memory, f / e)
                         : lerp(memory, lit, saturate((f - e) / (1.0 - e)));
                 }
-                return half4(lit, 1);
+                return half4(lit, _BaseColor.a);
             }
             ENDHLSL
         }

@@ -17,6 +17,8 @@ namespace Survival.Fog
         [Range(0.05f, 1f)] public float threshold = 0.5f;
         [Tooltip("Height above the pivot used as the point that must be seen.")]
         public float checkHeight = 0.5f;
+        [Tooltip("Top of the object (head). Seen if either this or checkHeight has a clear sight line. Below checkHeight = not used.")]
+        public float topHeight = -1f;
 
         FogOfWar _fog;
         Renderer[] _renderers;
@@ -35,7 +37,9 @@ namespace Survival.Fog
         void LateUpdate()
         {
             if (!_fog) { Set(true); return; }
-            IsSeen = _fog.InSight(transform.position + Vector3.up * checkHeight) >= threshold;
+            Vector3 p = transform.position;
+            IsSeen = _fog.CanSee(p + Vector3.up * checkHeight, threshold)
+                || (topHeight > checkHeight && _fog.CanSee(p + Vector3.up * topHeight, threshold));
             if (IsSeen) _everSeen = true;
             else if (_everSeen && _fog.Memory(transform.position) < 0.5f) _everSeen = false;
             Set(mode == Mode.Dynamic ? IsSeen : _everSeen);

@@ -39,7 +39,7 @@ namespace Survival.EditorTools
         static float X(float px) => (px - PlanLeft) * S;
         static float Z(float py) => (PlanBottom - py) * S;
 
-        static Material _floor, _wall, _porch, _ground, _furniture, _soft, _tile, _player, _accent, _door, _enemy, _loot;
+        static Material _glass, _floor, _wall, _porch, _ground, _furniture, _soft, _tile, _player, _accent, _door, _enemy, _loot;
         static Transform _walls, _floors, _props, _doors;
         static int _doorCount;
 
@@ -53,6 +53,7 @@ namespace Survival.EditorTools
 
             _floor = Mat("Floor", shader, new Color(0.78f, 0.74f, 0.66f));
             _wall = Mat("Wall", shader, new Color(0.9f, 0.9f, 0.88f));
+            _glass = GlassMat(shader);
             _porch = Mat("Porch", shader, new Color(0.55f, 0.56f, 0.58f));
             _ground = Mat("Ground", shader, new Color(0.3f, 0.36f, 0.27f));
             _furniture = Mat("Furniture", shader, new Color(0.55f, 0.44f, 0.34f));
@@ -81,6 +82,7 @@ namespace Survival.EditorTools
             _props = Child("Props", house);
             _doors = Child("Doors", house);
             _doorCount = 0;
+            _windowCount = 0;
 
             BuildFloors();
             BuildWalls();
@@ -136,6 +138,9 @@ namespace Survival.EditorTools
             fog.worldOrigin = new Vector2(-1.5f, -1.5f);
             fog.worldSize = new Vector2(X(1238) + 3f, Z(145) + 3f);
             fog.cellSize = 0.1f;
+            var markers = fog.gameObject.AddComponent<NoiseMarkers>();
+            markers.fog = fog;
+            markers.markerMaterial = UnlitMat("NoiseMarker", new Color(1f, 0.55f, 0.15f));
 
             BuildTestActors();
             interactor.prompt = BuildUI();
@@ -172,6 +177,15 @@ namespace Survival.EditorTools
 
         static void BuildWalls()
         {
+            _windows.Clear();
+            // Windows: see through above a 0.9 m sill, can't walk through (sill blocks a crouched eye).
+            _windows.Add((true, 145, 330, 470));    // kitchen, over the sink
+            _windows.Add((false, 100, 555, 700));   // dining, west
+            _windows.Add((true, 1195, 215, 385));   // great room, onto the front porch
+            _windows.Add((false, 1232, 1095, 1245)); // bedroom 1, east
+            _windows.Add((true, 1790, 730, 900));   // bedroom 2, south
+            _windows.Add((true, 398, 830, 950));    // primary suite, onto the rear porch
+
             // Exterior shell
             HWall(145, 100, 675, ExtThick);                                   // kitchen back wall
             VWall(100, 145, 1195, ExtThick);                                  // west wall (fireplace side)
@@ -277,6 +291,7 @@ namespace Survival.EditorTools
             var hide = go.AddComponent<FogHideable>();
             hide.mode = FogHideable.Mode.Dynamic;
             hide.checkHeight = 1.0f;
+            hide.topHeight = 1.7f;
         }
 
         static void Loot(Transform root, float px, float py)
@@ -285,7 +300,8 @@ namespace Survival.EditorTools
             go.layer = 2;
             var hide = go.AddComponent<FogHideable>();
             hide.mode = FogHideable.Mode.Static;
-            hide.checkHeight = 0f;
+            hide.checkHeight = 0.1f;
+            hide.topHeight = 0.4f;
         }
 
         // ---------------------------------------------------------------- helpers
@@ -312,7 +328,10 @@ namespace Survival.EditorTools
         {
             foreach (var (a, b) in openings)
                 MakeDoor(new Vector3(X(a), 0f, Z(py)), Vector3.right, X(b) - X(a), thick);
-            foreach (var (a, b) in Segments(x0, x1, openings))
+            var wins = WindowsOn(true, py, x0, x1);
+            foreach (var (a, b) in wins)
+                MakeWindow(new Vector3(X(a), 0f, Z(py)), Vector3.right, X(b) - X(a), thick);
+            foreach (var (a, b) in Segments(x0, x1, Concat(openings, wins)))
             {
                 float ea = a == x0 ? thick * 0.5f : 0f, eb = b == x1 ? thick * 0.5f : 0f;
                 float wx0 = X(a) - ea, wx1 = X(b) + eb;
@@ -327,7 +346,10 @@ namespace Survival.EditorTools
         {
             foreach (var (a, b) in openings)
                 MakeDoor(new Vector3(X(px), 0f, Z(a)), Vector3.back, Z(a) - Z(b), thick);
-            foreach (var (a, b) in Segments(y0, y1, openings))
+            var wins = WindowsOn(false, px, y0, y1);
+            foreach (var (a, b) in wins)
+                MakeWindow(new Vector3(X(px), 0f, Z(a)), Vector3.back, Z(a) - Z(b), thick);
+            foreach (var (a, b) in Segments(y0, y1, Concat(openings, wins)))
             {
                 float ea = a == y0 ? thick * 0.5f : 0f, eb = b == y1 ? thick * 0.5f : 0f;
                 float za = Z(a) + ea, zb = Z(b) - eb; // plan y grows downward, world z grows upward
@@ -335,6 +357,47 @@ namespace Survival.EditorTools
                     new Vector3(thick, WallHeight, za - zb), _wall);
                 go.isStatic = true;
             }
+        }
+
+        // Windows to cut: (horizontal wall?, wall line in plan px, from, to).
+        static readonly List<(bool h, float line, float a, float b)> _windows = new();
+        static int _windowCount;
+
+        static (float a, float b)[] WindowsOn(bool horizontal, float line, float from, float to)
+        {
+            var list = new List<(float, float)>();
+            foreach (var w in _windows)
+                if (w.h == horizontal && Mathf.Approximately(w.line, line) && w.a >= from && w.b <= to) list.Add((w.a, w.b));
+            return list.ToArray();
+        }
+
+        static (float a, float b)[] Concat((float a, float b)[] x, (float a, float b)[] y)
+        {
+            var r = new (float a, float b)[x.Length + y.Length];
+            x.CopyTo(r, 0); y.CopyTo(r, x.Length);
+            return r;
+        }
+
+        /// <summary>
+        /// Window: a wall-coloured sill up to 0.9 m, a glass pane to 2.1 m (on the Glass layer, so it
+        /// blocks movement but not sight or the aim line) and a lintel above.
+        /// </summary>
+        static void MakeWindow(Vector3 start, Vector3 along, float width, float wallThick)
+        {
+            const float sill = 0.9f, top = 2.1f;
+            _windowCount++;
+            bool alongX = Mathf.Abs(along.x) > 0.5f;
+            Vector3 mid = start + along * (width * 0.5f);
+            Vector3 Size(float h, float t) => alongX ? new Vector3(width, h, t) : new Vector3(t, h, width);
+
+            var sillGo = Box("Sill", _walls, mid + Vector3.up * (sill * 0.5f), Size(sill, wallThick), _wall);
+            sillGo.isStatic = true;
+            var glass = Box($"Window_{_windowCount:00}", _walls, mid + Vector3.up * ((sill + top) * 0.5f), Size(top - sill, 0.03f), _glass);
+            glass.layer = 6; // Glass
+            glass.isStatic = true;
+            glass.GetComponent<Renderer>().shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            var lintel = Box("Lintel", _walls, mid + Vector3.up * ((top + WallHeight) * 0.5f), Size(WallHeight - top, wallThick), _wall);
+            lintel.isStatic = true;
         }
 
         /// <summary>Hinged door filling an opening, plus a lintel from 2.1 m to the wall top.</summary>
@@ -458,6 +521,21 @@ namespace Survival.EditorTools
             }
             m.shader = shader;
             m.SetColor("_BaseColor", c);
+            EditorUtility.SetDirty(m);
+            return m;
+        }
+
+        static Material GlassMat(Shader shader)
+        {
+            var m = Mat("Glass", shader, new Color(0.62f, 0.8f, 0.9f, 0.3f));
+            m.SetFloat("_SrcBlend", (float)UnityEngine.Rendering.BlendMode.SrcAlpha);
+            m.SetFloat("_DstBlend", (float)UnityEngine.Rendering.BlendMode.OneMinusSrcAlpha);
+            m.SetFloat("_ZWrite", 0f);
+            m.SetFloat("_NoCut", 1f);
+            m.renderQueue = (int)UnityEngine.Rendering.RenderQueue.Transparent;
+            m.SetShaderPassEnabled("ShadowCaster", false);
+            m.SetShaderPassEnabled("DepthOnly", false);
+            m.SetShaderPassEnabled("DepthNormals", false);
             EditorUtility.SetDirty(m);
             return m;
         }

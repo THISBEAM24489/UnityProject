@@ -14,7 +14,7 @@ namespace Survival.Player
         public float aimMaxLength = 18f;
         [Tooltip("Line height as a share of eye height.")]
         public float chestRatio = 0.8f;
-        public LayerMask blockers = ~(1 << 2);
+        public LayerMask blockers = ~((1 << 2) | (1 << 6)); // not player/actors, not glass
 
         LineRenderer _line;
 

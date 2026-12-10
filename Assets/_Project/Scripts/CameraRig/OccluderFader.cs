@@ -19,7 +19,7 @@ namespace Survival.CameraRig
         public float[] probeHeights = { 0.4f, 1.0f, 1.7f };
         public float probeRadius = 0.35f;
         public float castDistance = 40f;
-        public LayerMask occluderLayers = ~(1 << 2);
+        public LayerMask occluderLayers = ~((1 << 2) | (1 << 6)); // glass is see-through already
 
         [Header("Fade look")]
         [Tooltip("Radius around the target (across the view) where a hiding wall becomes see-through.")]

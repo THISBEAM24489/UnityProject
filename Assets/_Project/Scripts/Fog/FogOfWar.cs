@@ -54,9 +54,12 @@ namespace Survival.Fog
         [Range(64, 2048)] public int rayCount = 720;
         [Tooltip("Used only when the viewer has no IsoPlayerController; otherwise its EyeHeight (stance) is used.")]
         public float eyeHeight = 1.2f;
-        [Tooltip("Extra distance past a ray hit that still counts as visible, so the near wall face and top are lit.")]
+        [Tooltip("Extra distance past a ray hit that still counts as seen for wall and prop tops (drawn and remembered), so a top is lit across the wall's thickness.")]
         public float wallMargin = 0.3f;
-        public LayerMask occluders = ~(1 << 2); // everything except Ignore Raycast (player)
+        [Tooltip("Extra distance past a ray hit that still counts as seen for gameplay checks (enemies, loot) and floor memory. Keep small so nothing behind a wall counts as seen.")]
+        public float objectMargin = 0.05f;
+        [Tooltip("Layers that block vision. Ignore Raycast (player, enemies) and Glass (windows) are left out.")]
+        public LayerMask occluders = ~((1 << 2) | (1 << 6));
 
         [Header("Look: how dark the fog is")]
         [Tooltip("Brightness of explored (remembered) areas: 0 = black, 1 = as bright as in sight.")]
@@ -71,14 +74,15 @@ namespace Survival.Fog
         public Color unseenColor = Color.black;
         [Tooltip("Faint outline on never-seen wall tops so the floor plan stays readable (0 = off).")]
         [Range(0f, 0.5f)] public float unseenWallTopOutline = 0.016f;
-        [Tooltip("Where remembered sits between never-seen (0) and in sight (1). Mostly affects the blend.")]
-        [Range(0f, 1f)] public float exploredLevel = 0.3f;
         [Tooltip("How fast newly explored ground fades in from black.")]
         public float exploreFadeSpeed = 4f;
         [Tooltip("Seconds an area stays remembered after you last saw it (0 = remember forever).")]
         public float memoryDuration = 30f;
         [Tooltip("Seconds a forgotten area takes to fade from remembered back to never-seen.")]
         public float memoryFadeOutTime = 10f;
+
+        /// <summary>Where remembered sits between never-seen (0) and in sight (1) in the shader blend.</summary>
+        const float ExploredLevel = 0.3f;
 
         static readonly int FogTexId = Shader.PropertyToID("_FogTex");
         static readonly int FogRaysId = Shader.PropertyToID("_FogRays");
@@ -99,11 +103,16 @@ namespace Survival.Fog
         float[] _explored;   // 0..1, fades in
         bool[] _seen;
         float[] _lastSeen;   // Time.time the cell was last in sight
+        bool[] _wallCell;    // cell lies under a wall or tall prop (its top may be remembered with wallMargin)
+        bool[] _isActive;    // cell is in _active (remembered or fading)
+        readonly System.Collections.Generic.List<int> _active = new();
+        RectInt _lastBox;    // grid cells updated by the last UpdateGrid
         byte[] _pixels;
         int _w, _h;
         float _timer;
         IsoPlayerController _controller;
         float _curCone, _curRadius;
+        float _farthestHit;
         Vector3 _eye;
         float _facing;
 
@@ -116,7 +125,11 @@ namespace Survival.Fog
             _explored = new float[n];
             _seen = new bool[n];
             _lastSeen = new float[n];
+            _isActive = new bool[n];
+            _active.Clear();
+            _lastBox = new RectInt(0, 0, 0, 0);
             _pixels = new byte[n];
+            BuildWallMask();
 
             _exploredTex = new Texture2D(_w, _h, TextureFormat.R8, false, true)
             {
@@ -133,6 +146,25 @@ namespace Survival.Fog
             _timer = 0f;
             _curCone = coneAngle;
             _curRadius = viewRadius;
+        }
+
+        /// <summary>
+        /// Marks grid cells under walls and tall props (doors and windows excluded), so their tops
+        /// can be remembered while floor cells only count what is truly in sight.
+        /// </summary>
+        void BuildWallMask()
+        {
+            _wallCell = new bool[_w * _h];
+            var hits = new Collider[4];
+            var half = new Vector3(cellSize * 0.1f, 0.3f, cellSize * 0.1f); // cell centre must be inside the wall
+            for (int y = 0; y < _h; y++)
+            for (int x = 0; x < _w; x++)
+            {
+                var c = new Vector3(worldOrigin.x + (x + 0.5f) * cellSize, 1.2f, worldOrigin.y + (y + 0.5f) * cellSize);
+                int n = Physics.OverlapBoxNonAlloc(c, half, hits, Quaternion.identity, occluders, QueryTriggerInteraction.Ignore);
+                for (int k = 0; k < n; k++)
+                    if (!hits[k].GetComponentInParent<Survival.World.Door>()) { _wallCell[y * _w + x] = true; break; }
+            }
         }
 
         void AllocateRays()
@@ -180,7 +212,7 @@ namespace Survival.Fog
             Shader.SetGlobalVector(FogCone2Id, new Vector4(awarenessRadius, peripheralLevel,
                 Mathf.Max(0.001f, coneEdgeSoftness * Mathf.Deg2Rad), rayCount));
             Shader.SetGlobalVector(FogEdgeId, new Vector4(Mathf.Max(0.01f, rangeEdgeSoftness), wallMargin, 0, 0));
-            Shader.SetGlobalFloat(FogExploredId, exploredLevel);
+            Shader.SetGlobalFloat(FogExploredId, ExploredLevel);
             Shader.SetGlobalVector(FogLookId, new Vector4(memoryBrightness, memoryDesaturation, memoryWallBrightness, unseenWallTopOutline));
             Shader.SetGlobalVector(FogUnseenId, new Vector4(unseenColor.r, unseenColor.g, unseenColor.b, unseenBrightness));
 
@@ -191,24 +223,37 @@ namespace Survival.Fog
                 UpdateGrid(eye, facing);
             }
 
+            // Only cells that are remembered or fading are touched each frame.
             float stepIn = exploreFadeSpeed * Time.deltaTime;
             float stepOut = Time.deltaTime / Mathf.Max(0.01f, memoryFadeOutTime);
             float forgetBefore = Time.time - memoryDuration;
             bool forgets = memoryDuration > 0f;
-            for (int i = 0; i < _explored.Length; i++)
+            bool changed = false;
+            for (int j = _active.Count - 1; j >= 0; j--)
             {
+                int i = _active[j];
+                float before = _explored[i];
                 // Remembered for memoryDuration after last seen, then slowly fades back to never-seen.
                 if (_seen[i] && forgets && _lastSeen[i] < forgetBefore)
                 {
-                    _explored[i] = Mathf.MoveTowards(_explored[i], 0f, stepOut);
+                    _explored[i] = Mathf.MoveTowards(before, 0f, stepOut);
                     if (_explored[i] <= 0f) _seen[i] = false;
                 }
                 else
-                    _explored[i] = Mathf.MoveTowards(_explored[i], _seen[i] ? 1f : 0f, stepIn);
-                _pixels[i] = (byte)(_explored[i] * 255f);
+                    _explored[i] = Mathf.MoveTowards(before, _seen[i] ? 1f : 0f, stepIn);
+                if (_explored[i] != before) { _pixels[i] = (byte)(_explored[i] * 255f); changed = true; }
+                if (!_seen[i] && _explored[i] <= 0f)
+                {
+                    _isActive[i] = false;
+                    _active[j] = _active[_active.Count - 1];
+                    _active.RemoveAt(_active.Count - 1);
+                }
             }
-            _exploredTex.SetPixelData(_pixels, 0);
-            _exploredTex.Apply(false);
+            if (changed)
+            {
+                _exploredTex.SetPixelData(_pixels, 0);
+                _exploredTex.Apply(false);
+            }
         }
 
         float MaxRange => Mathf.Max(_curRadius, peripheralRadius, awarenessRadius);
@@ -217,6 +262,7 @@ namespace Survival.Fog
         {
             float maxRange = MaxRange;
             float twoPi = Mathf.PI * 2f;
+            _farthestHit = 0f;
             for (int r = 0; r < rayCount; r++)
             {
                 // Ray r points at angle ((r + 0.5) / N) * 2PI - PI, matching the shader's lookup.
@@ -225,6 +271,7 @@ namespace Survival.Fog
                 _hit[r] = Physics.Raycast(eye, dir, out RaycastHit h, maxRange, occluders, QueryTriggerInteraction.Ignore)
                     ? h.distance
                     : maxRange;
+                if (_hit[r] > _farthestHit) _farthestHit = _hit[r];
             }
             _raysTex.SetPixelData(_hit, 0);
             _raysTex.Apply(false);
@@ -232,52 +279,91 @@ namespace Survival.Fog
 
         /// <summary>
         /// In-sight value (0..1, peripheral gives peripheralLevel) for a point offset (cx, cz) from
-        /// the eye. Same rules as the shader's SightAt.
+        /// the eye. Same rules as the shader's SightAt; margin is how far past the ray hit still counts.
         /// </summary>
-        float SightOffset(float cx, float cz, float facing)
+        float SightOffset(float cx, float cz, float facing, float margin)
         {
-            float d = Mathf.Sqrt(cx * cx + cz * cz);
-            if (d >= MaxRange || _hit == null) return 0f;
-            float twoPi = Mathf.PI * 2f;
+            float d2 = cx * cx + cz * cz;
+            float maxR = MaxRange;
+            if (d2 >= maxR * maxR || _hit == null) return 0f;
+            float d = Mathf.Sqrt(d2);
+
+            // Shape first (cheap), so most cells never need the ray lookup.
+            float near = d <= awarenessRadius ? 1f : 0f;
+            float cosOff = d > 1e-4f ? (cx * Mathf.Cos(facing) + cz * Mathf.Sin(facing)) / d : 1f;
+            float cone = (d <= _curRadius && cosOff >= Mathf.Cos(_curCone * 0.5f * Mathf.Deg2Rad)) ? 1f : 0f;
+            float peri = (d <= peripheralRadius && cosOff >= Mathf.Cos(peripheralAngle * 0.5f * Mathf.Deg2Rad)) ? peripheralLevel : 0f;
+            float shape = Mathf.Max(cone, Mathf.Max(peri, near));
+            if (shape <= 0f) return 0f;
+
             float a = Mathf.Atan2(cz, cx);
-            float u = (a + Mathf.PI) / twoPi * rayCount - 0.5f;
+            float u = (a + Mathf.PI) / (Mathf.PI * 2f) * rayCount - 0.5f;
             int r0 = Mathf.FloorToInt(u);
             float t = u - r0;
             r0 = (r0 % rayCount + rayCount) % rayCount;
             int r1 = (r0 + 1) % rayCount;
             float hit = Mathf.Lerp(_hit[r0], _hit[r1], t);
-            if (d > hit + wallMargin) return 0f;
-
-            float off = Mathf.Abs(Mathf.DeltaAngle(facing * Mathf.Rad2Deg, a * Mathf.Rad2Deg));
-            float cone = (off <= _curCone * 0.5f && d <= _curRadius) ? 1f : 0f;
-            float peri = (off <= peripheralAngle * 0.5f && d <= peripheralRadius) ? peripheralLevel : 0f;
-            float near = d <= awarenessRadius ? 1f : 0f;
-            return Mathf.Max(cone, Mathf.Max(peri, near));
+            return d > hit + margin ? 0f : shape;
         }
 
-        /// <summary>Marks explored ground and keeps a CPU copy of in-sight per grid cell.</summary>
+        /// <summary>
+        /// Marks explored ground and keeps a CPU copy of in-sight per grid cell. Only the square of
+        /// cells within vision range is visited, so the cost does not grow with the map size.
+        /// </summary>
         void UpdateGrid(Vector3 eye, float facing)
         {
-            float ex = eye.x, ez = eye.z;
-            for (int y = 0; y < _h; y++)
+            // Clear cells that were in range last time.
+            for (int y = _lastBox.yMin; y < _lastBox.yMax; y++)
+                for (int x = _lastBox.xMin; x < _lastBox.xMax; x++)
+                    _vis[y * _w + x] = 0f;
+
+            // Nothing past the farthest ray hit can be seen, so indoors the box stays small.
+            float r = Mathf.Min(MaxRange, _farthestHit) + wallMargin + cellSize;
+            int x0 = Mathf.Clamp(Mathf.FloorToInt((eye.x - r - worldOrigin.x) / cellSize), 0, _w);
+            int x1 = Mathf.Clamp(Mathf.CeilToInt((eye.x + r - worldOrigin.x) / cellSize), 0, _w);
+            int y0 = Mathf.Clamp(Mathf.FloorToInt((eye.z - r - worldOrigin.y) / cellSize), 0, _h);
+            int y1 = Mathf.Clamp(Mathf.CeilToInt((eye.z + r - worldOrigin.y) / cellSize), 0, _h);
+            _lastBox = new RectInt(x0, y0, x1 - x0, y1 - y0);
+
+            float ex = eye.x, ez = eye.z, now = Time.time;
+            for (int y = y0; y < y1; y++)
             {
                 float cz = worldOrigin.y + (y + 0.5f) * cellSize - ez;
-                for (int x = 0; x < _w; x++)
+                for (int x = x0; x < x1; x++)
                 {
                     int i = y * _w + x;
                     float cx = worldOrigin.x + (x + 0.5f) * cellSize - ex;
-                    float vis = SightOffset(cx, cz, facing);
+                    float vis = SightOffset(cx, cz, facing, objectMargin);
                     _vis[i] = vis;
-                    if (vis > 0.3f) { _seen[i] = true; _lastSeen[i] = Time.time; }
+                    // Wall and prop tops may be remembered across their thickness; floors only when truly seen.
+                    bool seen = vis > 0.3f || (_wallCell[i] && SightOffset(cx, cz, facing, wallMargin) > 0.3f);
+                    if (!seen) continue;
+                    _seen[i] = true;
+                    _lastSeen[i] = now;
+                    if (!_isActive[i]) { _isActive[i] = true; _active.Add(i); }
                 }
             }
         }
+
+        /// <summary>The eye position used for the latest vision update.</summary>
+        public Vector3 EyePosition => _eye;
 
         /// <summary>Exact in-sight value right now for a world point (0 = hidden, 1 = in the cone).</summary>
         public float InSight(Vector3 worldPos)
         {
             if (!viewer || _hit == null) return 0f;
-            return SightOffset(worldPos.x - _eye.x, worldPos.z - _eye.z, _facing);
+            return SightOffset(worldPos.x - _eye.x, worldPos.z - _eye.z, _facing, objectMargin);
+        }
+
+        /// <summary>
+        /// Full 3D check: the point is inside the vision shape, no wall is in the way at eye height,
+        /// and nothing (low props included) blocks the straight line from the eye to it. A target
+        /// crouched behind a counter is hidden even though the counter is below eye height.
+        /// </summary>
+        public bool CanSee(Vector3 worldPos, float threshold = 0.5f)
+        {
+            if (InSight(worldPos) < threshold) return false;
+            return !Physics.Linecast(_eye, worldPos, occluders, QueryTriggerInteraction.Ignore);
         }
 
         /// <summary>How strongly a point is remembered (0 = never seen or forgotten, 1 = remembered).</summary>
@@ -289,14 +375,14 @@ namespace Survival.Fog
             return _explored[y * _w + x];
         }
 
-        /// <summary>0 = unseen, exploredLevel = remembered, 1 = in sight (peripheral gives peripheralLevel).</summary>
+        /// <summary>0 = unseen, 0.3 = remembered, 1 = in sight (peripheral gives peripheralLevel).</summary>
         public float SampleVisibility(Vector3 worldPos)
         {
             int x = Mathf.FloorToInt((worldPos.x - worldOrigin.x) / cellSize);
             int y = Mathf.FloorToInt((worldPos.z - worldOrigin.y) / cellSize);
             if (x < 0 || y < 0 || x >= _w || y >= _h || _vis == null) return 0f;
             int i = y * _w + x;
-            return Mathf.Max(_vis[i], _explored[i] * exploredLevel);
+            return Mathf.Max(_vis[i], _explored[i] * ExploredLevel);
         }
 
         void OnDrawGizmosSelected()
