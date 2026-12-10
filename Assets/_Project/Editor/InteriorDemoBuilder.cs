@@ -154,7 +154,7 @@ namespace Survival.EditorTools
             cam.orthographic = true;
             cam.orthographicSize = 6.5f;
             cam.clearFlags = CameraClearFlags.SolidColor;
-            cam.backgroundColor = new Color(0.01f, 0.012f, 0.018f);
+            cam.backgroundColor = new Color(0.42f, 0.44f, 0.46f);   // matches the fog haze
             cam.nearClipPlane = 0.3f; cam.farClipPlane = 80f;
             camGo.AddComponent<AudioListener>();
             var follow = camGo.AddComponent<IsoCameraFollow>();

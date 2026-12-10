@@ -96,6 +96,8 @@ Shader "Survival/FogLit"
             float _FogExplored;
             float4 _FogLook;     // x = memory brightness, y = memory desaturation, z = memory wall brightness, w = unseen wall-top outline
             float4 _FogUnseen;   // rgb = never-seen tint, a = never-seen brightness
+            float4 _FogHaze;     // rgb = haze colour, a = 1 when unseen/remembered areas are drawn as haze
+            float4 _FogHaze2;    // x = remembered detail through the haze, y = never-seen detail
 
             // CPU fallback (3D eye-height shadows):
             // 0..1 how much of this point is in sight right now (peripheral gives _FogCone2.y).
@@ -234,6 +236,13 @@ Shader "Survival/FogLit"
                     half3 memory = dimmed * _FogLook.x;
                     half top = step(0.9, n.y) * step(1.5, i.positionWS.y);
                     half3 unseen = _FogUnseen.rgb + dimmed * _FogUnseen.a + top * _FogLook.w * half3(0.875, 0.94, 1.125);
+                    if (_FogHaze.a > 0.5)
+                    {
+                        // Cloudy-day look: a light grey haze; remembered areas show more of the level through it.
+                        half3 detail = dimmed * 0.55;   // grey level layout, a bit darker than in sight
+                        memory = lerp(_FogHaze.rgb, detail, _FogHaze2.x);
+                        unseen = lerp(_FogHaze.rgb, detail, _FogHaze2.y);
+                    }
 
                     half e = max(_FogExplored, 0.01);
                     lit = f < e

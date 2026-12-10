@@ -103,6 +103,15 @@ namespace Survival.Fog
         public Color unseenColor = Color.black;
         [Tooltip("Faint outline on never-seen wall tops so the floor plan stays readable (0 = off).")]
         [Range(0f, 0.5f)] public float unseenWallTopOutline = 0.016f;
+        [Header("Haze (cloudy-day look instead of black)")]
+        [Tooltip("Draw unseen and remembered areas as a light grey haze instead of darkness. When off, the brightness values above are used.")]
+        public bool useHaze = true;
+        public Color hazeColor = new Color(0.42f, 0.44f, 0.46f);
+        [Tooltip("How much of the level shows through the haze in remembered areas (0 = flat haze, 1 = full grey detail).")]
+        [Range(0f, 1f)] public float hazeMemoryDetail = 0.65f;
+        [Tooltip("How much of the level shows through the haze where never seen. Keep below the remembered value.")]
+        [Range(0f, 1f)] public float hazeUnseenDetail = 0.15f;
+
         [Tooltip("How fast newly explored ground fades in from black.")]
         public float exploreFadeSpeed = 4f;
         [Tooltip("Seconds an area stays remembered after you last saw it (0 = remember forever).")]
@@ -425,6 +434,9 @@ namespace Survival.Fog
             Shader.SetGlobalFloat(FogExploredId, ExploredLevel);
             Shader.SetGlobalVector(FogLookId, new Vector4(memoryBrightness, memoryDesaturation, memoryWallBrightness, unseenWallTopOutline));
             Shader.SetGlobalVector(FogUnseenId, new Vector4(unseenColor.r, unseenColor.g, unseenColor.b, unseenBrightness));
+            var haze = hazeColor.linear;   // authored in sRGB like other colours
+            Shader.SetGlobalVector("_FogHaze", new Vector4(haze.r, haze.g, haze.b, useHaze ? 1f : 0f));
+            Shader.SetGlobalVector("_FogHaze2", new Vector4(hazeMemoryDetail, hazeUnseenDetail, 0f, 0f));
 
             if (_gpu) RenderVision(eye);
             if (!_gpu || !_faceValid) { CastRays(eye); _losDx = _losDz = 0f; }
