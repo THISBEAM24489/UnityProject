@@ -68,6 +68,17 @@ namespace Survival.Fog
         public bool gpuVision = true;
         [Tooltip("Shader that draws the vision map (Hidden/Survival/FogVision). Referenced here so builds include it.")]
         public Shader visionShader;
+        [Tooltip("Size of one texel of the remembered-area texture, in metres (smaller = smoother edges).")]
+        public float memoryTexel = 0.04f;
+        [Tooltip("Size of one texel of the top-down wall outline map, in metres.")]
+        public float footprintTexel = 0.025f;
+
+        [Header("Obstacle heights (above their own floor)")]
+        [Tooltip("Obstacles at least this tall always block sight (walls, closed doors, fridge, wardrobe, shelves).")]
+        public float fullCoverHeight = 1.5f;
+        [Tooltip("Obstacles at least this tall (but below full) block sight only while crouched (counters, island, sofas, sills). Lower ones never block.")]
+        public float lowCoverHeight = 0.5f;
+
         [Tooltip("CPU fallback: rays around the eye, and gameplay's source until the first GPU readback arrives.")]
         [Range(64, 2048)] public int rayCount = 720;
         [Tooltip("Used only when the viewer has no IsoPlayerController; otherwise its EyeHeight (stance) is used.")]
@@ -118,6 +129,12 @@ namespace Survival.Fog
         static readonly int FogVisionId = Shader.PropertyToID("_FogVision");
         static readonly int VisEyeId = Shader.PropertyToID("_VisEye");
         static readonly int VisFaceId = Shader.PropertyToID("_VisFace");
+        static readonly int FogFootId = Shader.PropertyToID("_FogFoot");
+        static readonly int FogFootParamsId = Shader.PropertyToID("_FogFootParams");
+        static readonly int FogMemId = Shader.PropertyToID("_FogMem");
+        static readonly int FogMemPrevId = Shader.PropertyToID("_FogMemPrev");
+        static readonly int FogMemParamsId = Shader.PropertyToID("_FogMemParams");
+        static readonly int MemPassId = Shader.PropertyToID("_MemPass");
 
         /// <summary>Memory of one storey.</summary>
         class FloorMem
@@ -175,6 +192,11 @@ namespace Survival.Fog
         float _occRefreshAt;
         readonly List<Matrix4x4[]> _batches = new();
         readonly List<(Mesh mesh, Matrix4x4 m)> _meshes = new();
+        RenderTexture _footRT;               // top-down outline of what blocks sight (current storey)
+        RenderTexture[,] _memRT;             // per storey, ping-pong: r = seen (smooth edge), g = memory timer, b = recently in sight
+        int[] _memCur;
+        int _memW, _memH;
+        float _decayAcc;
 
         /// <summary>True when the GPU vision map is in use (false = CPU rays).</summary>
         public bool UsingGpuVision => _gpu;
@@ -231,6 +253,7 @@ namespace Survival.Fog
             _gpu = false; _faceValid = false; _pending = 0;
             if (!visionShader) visionShader = Shader.Find("Hidden/Survival/FogVision");
             if (!gpuVision || !visionShader || !visionShader.isSupported || !SystemInfo.supportsAsyncGPUReadback) return;
+            if (!SystemInfo.SupportsRenderTextureFormat(RenderTextureFormat.ARGBHalf) || !SystemInfo.SupportsRenderTextureFormat(RenderTextureFormat.R8)) return;
             RenderTextureFormat fmt;
             if (SystemInfo.SupportsRenderTextureFormat(RenderTextureFormat.RFloat)) { fmt = RenderTextureFormat.RFloat; _halfFormat = false; }
             else if (SystemInfo.SupportsRenderTextureFormat(RenderTextureFormat.RHalf)) { fmt = RenderTextureFormat.RHalf; _halfFormat = true; }
@@ -248,6 +271,33 @@ namespace Survival.Fog
             _cube = BuildCube();
             _cmd = new CommandBuffer { name = "Fog vision map" };
             _occRefreshAt = 0f;
+
+            // Top-down outline map and the smooth memory textures cover the same world rectangle.
+            int fw = Mathf.CeilToInt(worldSize.x / footprintTexel), fh = Mathf.CeilToInt(worldSize.y / footprintTexel);
+            _footRT = new RenderTexture(fw, fh, 0, RenderTextureFormat.R8)
+            { name = "FogFootprint", filterMode = FilterMode.Bilinear, wrapMode = TextureWrapMode.Clamp, useMipMap = false };
+            _footRT.Create();
+            Shader.SetGlobalVector(FogFootParamsId, new Vector4(worldOrigin.x, worldOrigin.y, 1f / (fw * footprintTexel), 1f / (fh * footprintTexel)));
+            Shader.SetGlobalTexture(FogFootId, _footRT);
+
+            _memW = Mathf.CeilToInt(worldSize.x / memoryTexel); _memH = Mathf.CeilToInt(worldSize.y / memoryTexel);
+            _memRT = new RenderTexture[floorCount, 2];
+            _memCur = new int[floorCount];
+            var clear = new CommandBuffer();
+            for (int f = 0; f < floorCount; f++)
+                for (int j = 0; j < 2; j++)
+                {
+                    var rt = _memRT[f, j] = new RenderTexture(_memW, _memH, 0, RenderTextureFormat.ARGBHalf)
+                    { name = $"FogMemory_{f}_{j}", filterMode = FilterMode.Bilinear, wrapMode = TextureWrapMode.Clamp, useMipMap = false };
+                    rt.Create();
+                    clear.SetRenderTarget(rt); clear.ClearRenderTarget(false, true, Color.clear);
+                }
+            Graphics.ExecuteCommandBuffer(clear);
+            clear.Release();
+            Shader.SetGlobalFloat("_FogMemTexel", memoryTexel);
+            Shader.SetGlobalVector(FogMemParamsId, new Vector4(worldOrigin.x, worldOrigin.y, 1f / (_memW * memoryTexel), 1f / (_memH * memoryTexel)));
+            _decayAcc = 0f;
+
             _gpu = true;
             Shader.SetGlobalTexture(FogFacesId, _facesRT);
         }
@@ -327,6 +377,9 @@ namespace Survival.Fog
             if (_gpu) AsyncGPUReadback.WaitAllRequests();
             _gpu = false;
             if (_facesRT) { _facesRT.Release(); Destroy(_facesRT); }
+            if (_footRT) { _footRT.Release(); Destroy(_footRT); }
+            if (_memRT != null) foreach (var rt in _memRT) if (rt) { rt.Release(); Destroy(rt); }
+            _memRT = null;
             if (_visMat) Destroy(_visMat);
             if (_cube) Destroy(_cube);
             _cmd?.Release(); _cmd = null;
@@ -361,9 +414,6 @@ namespace Survival.Fog
             _facing = facing;
             CacheShape();
 
-            if (_gpu) RenderVision(eye);
-            if (!_gpu || !_faceValid) { CastRays(eye); _losDx = _losDz = 0f; }
-            else { _losDx = eye.x - _faceEye.x; _losDz = eye.z - _faceEye.z; }
 
             Shader.SetGlobalVector(FogEyeId, new Vector4(eye.x, eye.y, eye.z, facing));
             Shader.SetGlobalVector(FogConeId, new Vector4(_curCone * 0.5f * Mathf.Deg2Rad, _curRadius,
@@ -375,6 +425,10 @@ namespace Survival.Fog
             Shader.SetGlobalFloat(FogExploredId, ExploredLevel);
             Shader.SetGlobalVector(FogLookId, new Vector4(memoryBrightness, memoryDesaturation, memoryWallBrightness, unseenWallTopOutline));
             Shader.SetGlobalVector(FogUnseenId, new Vector4(unseenColor.r, unseenColor.g, unseenColor.b, unseenBrightness));
+
+            if (_gpu) RenderVision(eye);
+            if (!_gpu || !_faceValid) { CastRays(eye); _losDx = _losDz = 0f; }
+            else { _losDx = eye.x - _faceEye.x; _losDz = eye.z - _faceEye.z; }
 
             // Part of the grid every frame (interlaced rows), so memory never steps at a low rate.
             int passes = Mathf.Clamp(gridInterlace, 1, 4);
@@ -416,7 +470,7 @@ namespace Survival.Fog
                         active.RemoveAt(active.Count - 1);
                     }
                 }
-                if (changed)
+                if (changed && !_gpu)   // the GPU path draws its own smooth memory
                 {
                     m.tex.SetPixelData(m.pixels, 0);
                     m.tex.Apply(false);
@@ -426,7 +480,7 @@ namespace Survival.Fog
 
         void FadeRecent()
         {
-            if (_recentList.Count == 0) return;
+            if (_gpu || _recentList.Count == 0) return;
             float step = Time.deltaTime / Mathf.Max(0.01f, sightFadeOutTime);
             for (int j = _recentList.Count - 1; j >= 0; j--)
             {
@@ -499,29 +553,52 @@ namespace Survival.Fog
             float r2 = range * range;
             int boxes = 0;
             _meshes.Clear();
+            bool crouched = _controller && _controller.IsCrouching;
+            int viewerFloor = _floor;
             foreach (var c in _occ)
             {
                 if (!c || !c.enabled || !c.gameObject.activeInHierarchy) continue;
                 var b = c.bounds;
-                if (eye.y < b.min.y || eye.y > b.max.y || b.SqrDistance(eye) > r2) continue;
+                if (eye.y > b.max.y + 3f || eye.y < b.min.y || b.SqrDistance(eye) > r2) continue;
+                // Height class: full cover always blocks, low cover only while crouched, the rest never.
+                // Cover below eye height on the viewer's storey is stretched up to the eye so the slice sees it.
+                float stretchTo = 0f;
+                if (eye.y > b.max.y)
+                {
+                    int f = FloorOf(b.min.y + 0.05f);
+                    if (f != viewerFloor) continue;
+                    float top = b.max.y - f * levelHeight;
+                    bool blocks = top >= fullCoverHeight || (crouched && top >= lowCoverHeight);
+                    if (!blocks) continue;
+                    stretchTo = eye.y + 0.2f;
+                }
                 Matrix4x4 m;
                 if (c is BoxCollider bc)
                 {
                     var t = bc.transform;
-                    Vector3 lp = t.InverseTransformPoint(eye) - bc.center, hs = bc.size * 0.5f;
+                    Vector3 center = bc.center, size = bc.size;
+                    if (stretchTo > 0f)
+                    {
+                        if (Vector3.Dot(t.up, Vector3.up) < 0.99f || Mathf.Abs(t.lossyScale.y) < 1e-4f) { m = Matrix4x4.TRS(new Vector3(b.center.x, (b.min.y + stretchTo) * 0.5f, b.center.z), Quaternion.identity, new Vector3(b.size.x, stretchTo - b.min.y, b.size.z)); goto add; }
+                        float extra = (stretchTo - b.max.y) / Mathf.Abs(t.lossyScale.y);
+                        center.y += extra * 0.5f; size.y += extra;
+                    }
+                    Vector3 lp = t.InverseTransformPoint(eye) - center, hs = size * 0.5f;
                     if (Mathf.Abs(lp.x) < hs.x && Mathf.Abs(lp.y) < hs.y && Mathf.Abs(lp.z) < hs.z) continue; // eye inside: a ray ignores it too
-                    m = t.localToWorldMatrix * Matrix4x4.TRS(bc.center, Quaternion.identity, bc.size);
+                    m = t.localToWorldMatrix * Matrix4x4.TRS(center, Quaternion.identity, size);
                 }
-                else if (c is MeshCollider mc && mc.sharedMesh)
+                else if (c is MeshCollider mc && mc.sharedMesh && stretchTo <= 0f)
                 {
                     _meshes.Add((mc.sharedMesh, mc.transform.localToWorldMatrix));
                     continue;
                 }
                 else
                 {
-                    if (b.Contains(eye)) continue;
-                    m = Matrix4x4.TRS(b.center, Quaternion.identity, b.size);
+                    float y1 = Mathf.Max(b.max.y, stretchTo);
+                    if (b.Contains(eye) || (b.min.y <= eye.y && eye.y <= y1 && new Bounds(b.center, new Vector3(b.size.x, 1e4f, b.size.z)).Contains(eye))) continue;
+                    m = Matrix4x4.TRS(new Vector3(b.center.x, (b.min.y + y1) * 0.5f, b.center.z), Quaternion.identity, new Vector3(b.size.x, y1 - b.min.y, b.size.z));
                 }
+                add:
                 int bi = boxes / 1023;
                 if (bi >= _batches.Count) _batches.Add(new Matrix4x4[1023]);
                 _batches[bi][boxes % 1023] = m;
@@ -547,7 +624,36 @@ namespace Survival.Fog
                 foreach (var (mesh, mm) in _meshes)
                     for (int sub = 0; sub < mesh.subMeshCount; sub++) _cmd.DrawMesh(mesh, mm, _visMat, sub, 0);
             }
+
+            // Top-down outline of the same shapes: lets the shader light a wall as one solid block.
+            _cmd.SetRenderTarget(_footRT);
+            _cmd.ClearRenderTarget(false, true, Color.clear);
+            for (int bi = 0; bi * 1023 < boxes; bi++)
+            {
+                int count = Mathf.Min(1023, boxes - bi * 1023);
+                if (instanced) _cmd.DrawMeshInstanced(_cube, 0, _visMat, 1, _batches[bi], count);
+                else for (int i = 0; i < count; i++) _cmd.DrawMesh(_cube, _batches[bi][i], _visMat, 0, 1);
+            }
+            foreach (var (mesh, mm) in _meshes)
+                for (int sub = 0; sub < mesh.subMeshCount; sub++) _cmd.DrawMesh(mesh, mm, _visMat, sub, 1);
+
+            // Remembered area, drawn smoothly at memoryTexel: r = seen (anti-aliased edge), g = timer, b = recently in sight.
+            _decayAcc += Time.deltaTime;
+            float decayG = 0f;
+            if (_decayAcc >= 0.1f) { decayG = memoryDuration > 0f ? _decayAcc / Mathf.Max(0.01f, memoryFadeOutTime) : 0f; _decayAcc = 0f; }
+            float hold = memoryDuration > 0f ? 1f + memoryDuration / Mathf.Max(0.01f, memoryFadeOutTime) : 60000f;
+            float decayB = Time.deltaTime / Mathf.Max(0.01f, sightFadeOutTime);
+            for (int f = 0; f < floorCount; f++)
+            {
+                int src = _memCur[f], dst = 1 - src;
+                _cmd.SetGlobalTexture(FogMemPrevId, _memRT[f, src]);
+                _cmd.SetGlobalVector(MemPassId, new Vector4(decayG, decayB, hold, f == _floor ? 1f : 0f));
+                _cmd.SetRenderTarget(_memRT[f, dst]);
+                _cmd.DrawProcedural(Matrix4x4.identity, _visMat, 2, MeshTopology.Triangles, 3);
+                _memCur[f] = dst;
+            }
             Graphics.ExecuteCommandBuffer(_cmd);
+            Shader.SetGlobalTexture(FogMemId, _memRT[_floor, _memCur[_floor]]);
 
             if (_pending < 3)
             {
@@ -677,7 +783,8 @@ namespace Survival.Fog
                     _seen[i] = true;
                     _lastSeen[i] = now;
                     if (!_isActive[i]) { _isActive[i] = true; _mem[_floor].active.Add(i); }
-                    // Visual fade-out once it leaves sight.
+                    // Visual fade-out once it leaves sight (CPU fallback only).
+                    if (_gpu) continue;
                     float rv = Mathf.Max(vis, wallVis);
                     if (rv > _recent[i]) _recent[i] = rv;
                     if (!_inRecent[i]) { _inRecent[i] = true; _recentList.Add(i); }
