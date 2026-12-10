@@ -79,7 +79,8 @@ Shader "Survival/FogLit"
             float4 _FogUnseen;   // rgb = never-seen tint, a = never-seen brightness
 
             // 0..1 how much of this point is in sight right now (peripheral gives _FogCone2.y).
-            float SightAt(float3 positionWS)
+            // marginScale: 1 = use the wall margin (surfaces facing the eye, floors), 0 = no margin.
+            float SightAt(float3 positionWS, float marginScale)
             {
                 float2 d = positionWS.xz - _FogEye.xz;
                 float dist = length(d);
@@ -94,7 +95,7 @@ Shader "Survival/FogLit"
                 float r1 = r0 + 1 >= n ? 0 : r0 + 1;
                 float hit = lerp(LOAD_TEXTURE2D(_FogRays, int2(r0, 0)).r, LOAD_TEXTURE2D(_FogRays, int2(r1, 0)).r, t);
                 float aaDist = max(fwidth(dist), 0.01);
-                float los = saturate((hit + _FogEdge.y - dist) / aaDist + 0.5);
+                float los = saturate((hit + _FogEdge.y * marginScale - dist) / aaDist + 0.5);
 
                 // Cone shape, with a thin anti-aliased edge (flashlight look).
                 float off = abs(atan2(sin(a - _FogEye.w), cos(a - _FogEye.w)));
@@ -143,7 +144,14 @@ Shader "Survival/FogLit"
                     float exW = max(fwidth(ex), 0.04);
                     float explored = smoothstep(0.5 - exW, 0.5 + exW, ex);
 
-                    half f = max(SightAt(i.positionWS), explored * _FogExplored);
+                    // The wall margin (which lets the face a ray hit light up) only applies to surfaces
+                    // facing the eye; otherwise the far side of a wall you stand next to would light up.
+                    // Faces nearer than the hit (furniture, the player) stay lit either way.
+                    float2 toEye = normalize(_FogEye.xz - i.positionWS.xz + 1e-5);
+                    float sideLen = length(n.xz);
+                    float facingEye = sideLen > 0.3 ? dot(n.xz / sideLen, toEye) : 1.0;
+                    half sight = SightAt(i.positionWS, smoothstep(-0.05, 0.1, facingEye));
+                    half f = max(sight, explored * _FogExplored);
 
                     // Never-seen and remembered areas share one look (grey, walls darker than floors);
                     // only the brightness differs. Wall tops keep an optional faint outline.
