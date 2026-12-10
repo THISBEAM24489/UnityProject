@@ -1,5 +1,6 @@
 // Greybox surface shader for the interior demo (URP).
-// - Simple half-lambert main light + flat ambient (no baking needed).
+// - Ambient probe + main light (moon) + additional lights (the flashlight) with real shadows.
+//   Unseen and remembered areas use a fixed reference shading instead, so they stay readable at night.
 // - Fog of war (data from Survival.Fog.FogOfWar):
 //   * In sight is computed per pixel from the ray hit distances (_FogRays) and the vision cone,
 //     so the beam edge is crisp like a flashlight and wall shadows follow the geometry.
@@ -15,6 +16,7 @@ Shader "Survival/FogLit"
         _BaseColor ("Color", Color) = (0.75, 0.75, 0.75, 1)
         [Toggle] _NoCut ("Never fade", Float) = 0
         [HideInInspector] _Fade ("Occluder fade", Range(0, 1)) = 0
+        [HideInInspector] _Dissolve ("Storey dissolve", Range(0, 1)) = 0
         [Enum(UnityEngine.Rendering.BlendMode)] _SrcBlend ("Src blend (glass: SrcAlpha)", Float) = 1
         [Enum(UnityEngine.Rendering.BlendMode)] _DstBlend ("Dst blend (glass: OneMinusSrcAlpha)", Float) = 0
         [Toggle] _ZWrite ("Depth write (off for glass)", Float) = 1
@@ -31,6 +33,7 @@ Shader "Survival/FogLit"
             half4 _BaseColor;
             float _NoCut;
             float _Fade;         // 0..1, set per renderer by OccluderFader when it hides the player
+            float _Dissolve;     // 0..1, set per renderer by LevelVisibility when a storey or roof is cut away
         CBUFFER_END
 
         float _CutEnabled;
@@ -41,6 +44,10 @@ Shader "Survival/FogLit"
         // near the player, so the wall reads as a ghost instead of being cut with a hard edge.
         void ApplyOccluderFade(float3 positionWS, float4 positionCS)
         {
+            const float bayer[16] = { 0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5 };
+            uint2 px = uint2(positionCS.xy) % 4;
+            float threshold = (bayer[px.y * 4 + px.x] + 0.5) / 16.0;
+            clip(threshold - _Dissolve - 1e-4 + step(_Dissolve, 0.0)); // storey cut-away (dithered dissolve)
             if (_CutEnabled < 0.5 || _NoCut > 0.5 || _Fade <= 0.001) return;
 
             float2 d = positionWS.xz - _CutCenter.xz;
@@ -50,10 +57,6 @@ Shader "Survival/FogLit"
             float radialMask = 1.0 - smoothstep(_CutParams.z * 0.6, _CutParams.z, side);
             float frontMask = 1.0 - smoothstep(0.2, 0.8, along);
             float amount = _Fade * heightMask * radialMask * frontMask;
-
-            const float bayer[16] = { 0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5 };
-            uint2 px = uint2(positionCS.xy) % 4;
-            float threshold = (bayer[px.y * 4 + px.x] + 0.5) / 16.0;
             clip(threshold - amount);
         }
         ENDHLSL
@@ -68,6 +71,10 @@ Shader "Survival/FogLit"
             HLSLPROGRAM
             #pragma vertex vert
             #pragma fragment frag
+            #pragma multi_compile _ _ADDITIONAL_LIGHTS_VERTEX _ADDITIONAL_LIGHTS
+            #pragma multi_compile _ _FORWARD_PLUS
+            #pragma multi_compile_fragment _ _ADDITIONAL_LIGHT_SHADOWS
+            #pragma multi_compile_fragment _ _SHADOWS_SOFT _SHADOWS_SOFT_LOW _SHADOWS_SOFT_MEDIUM _SHADOWS_SOFT_HIGH
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
 
             TEXTURE2D(_FogTex);
@@ -82,6 +89,7 @@ Shader "Survival/FogLit"
             float4 _FogEdge;     // x = range edge width (m), y = wall margin (m), z = viewer floor height
             float4 _FogLook;     // x = memory brightness, y = memory desaturation, z = memory wall brightness, w = unseen wall-top outline
             float4 _FogUnseen;   // rgb = never-seen tint, a = never-seen brightness
+            float4 _FogTint;     // rgb = colour of unseen and remembered areas (cold blue-grey)
 
             // 0..1 how much of this point is in sight right now (peripheral gives _FogCone2.y).
             // margin: how far (m) past the ray hit distance a surface still counts as in sight.
@@ -138,7 +146,21 @@ Shader "Survival/FogLit"
                 float3 n = normalize(i.normalWS);
                 Light light = GetMainLight();
                 half ndl = dot(n, light.direction) * 0.5 + 0.5;
-                half3 lit = _BaseColor.rgb * (0.35 + 0.75 * ndl * ndl * light.color);
+                // Reference shading (light-independent) for the grey look of unseen and remembered areas.
+                half3 refLit = _BaseColor.rgb * (0.35 + 0.75 * ndl * ndl);
+                // Real lighting: ambient probe + moon + additional lights (flashlight) with their shadows.
+                half3 incoming = SampleSH(n) + light.color * ndl * ndl;
+                #if defined(_ADDITIONAL_LIGHTS) || defined(_FORWARD_PLUS)
+                InputData inputData = (InputData)0;
+                inputData.positionWS = i.positionWS;
+                inputData.normalizedScreenSpaceUV = GetNormalizedScreenSpaceUV(i.positionCS);
+                uint lightCount = GetAdditionalLightsCount();
+                LIGHT_LOOP_BEGIN(lightCount)
+                    Light l = GetAdditionalLight(lightIndex, i.positionWS, half4(1, 1, 1, 1));
+                    incoming += l.color * (l.distanceAttenuation * l.shadowAttenuation * saturate(dot(n, l.direction)));
+                LIGHT_LOOP_END
+                #endif
+                half3 lit = _BaseColor.rgb * incoming;
 
                 if (_FogEnabled > 0.5)
                 {
@@ -167,8 +189,8 @@ Shader "Survival/FogLit"
 
                     // Never-seen and remembered areas share one look (grey, walls darker than floors);
                     // only the brightness differs. Wall tops keep an optional faint outline.
-                    half grey = dot(lit, half3(0.299, 0.587, 0.114));
-                    half3 dimmed = lerp(lit, grey.xxx * half3(0.85, 0.9, 1.05), _FogLook.y);
+                    half grey = dot(refLit, half3(0.299, 0.587, 0.114));
+                    half3 dimmed = lerp(refLit, grey.xxx * _FogTint.rgb, _FogLook.y);
                     dimmed *= lerp(1.0, _FogLook.z, 1.0 - abs(n.y));
                     half3 memory = dimmed * _FogLook.x;
                     half top = step(0.9, n.y) * step(1.5, i.positionWS.y);
@@ -181,6 +203,46 @@ Shader "Survival/FogLit"
                 }
                 return half4(lit, _BaseColor.a);
             }
+            ENDHLSL
+        }
+
+        Pass
+        {
+            Name "ShadowCaster"
+            Tags { "LightMode" = "ShadowCaster" }
+            ZWrite On
+            ZTest LEqual
+            ColorMask 0
+
+            HLSLPROGRAM
+            #pragma vertex vert
+            #pragma fragment frag
+            #pragma multi_compile_vertex _ _CASTING_PUNCTUAL_LIGHT_SHADOW
+            #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Shadows.hlsl"
+            float3 _LightDirection;
+            float3 _LightPosition;
+            struct Attributes { float4 positionOS : POSITION; float3 normalOS : NORMAL; };
+            struct Varyings { float4 positionCS : SV_POSITION; };
+            Varyings vert(Attributes i)
+            {
+                Varyings o;
+                float3 posWS = TransformObjectToWorld(i.positionOS.xyz);
+                float3 nWS = TransformObjectToWorldNormal(i.normalOS);
+                #if defined(_CASTING_PUNCTUAL_LIGHT_SHADOW)
+                float3 toLight = normalize(_LightPosition - posWS);
+                #else
+                float3 toLight = _LightDirection;
+                #endif
+                float4 cs = TransformWorldToHClip(ApplyShadowBias(posWS, nWS, toLight));
+                #if UNITY_REVERSED_Z
+                cs.z = min(cs.z, UNITY_NEAR_CLIP_VALUE);
+                #else
+                cs.z = max(cs.z, UNITY_NEAR_CLIP_VALUE);
+                #endif
+                o.positionCS = cs;
+                return o;
+            }
+            half4 frag(Varyings i) : SV_Target { clip(0.5 - _Dissolve); return 0; }
             ENDHLSL
         }
 
