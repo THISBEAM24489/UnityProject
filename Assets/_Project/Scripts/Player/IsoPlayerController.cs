@@ -4,8 +4,9 @@ using UnityEngine.InputSystem;
 namespace Survival.Player
 {
     /// <summary>
-    /// Camera-relative isometric movement for PC (WASD + mouse aim) and mobile/gamepad (left stick).
-    /// The on-screen joystick drives the virtual Gamepad left stick, so both share one binding.
+    /// Camera-relative isometric movement for PC (WASD + mouse look) and mobile/gamepad (left stick).
+    /// The on-screen joystick and buttons drive the virtual Gamepad, so all inputs share one binding.
+    /// Also owns stance (standing / crouching) and the eye height that the fog of war sees from.
     /// </summary>
     [RequireComponent(typeof(CharacterController))]
     public class IsoPlayerController : MonoBehaviour
@@ -14,9 +15,20 @@ namespace Survival.Player
         public float walkSpeed = 3.5f;
         public float sprintSpeed = 6f;
         public float aimSpeed = 2f;
+        public float crouchSpeed = 1.8f;
         public float acceleration = 20f;
         public float turnSpeed = 900f;
         public float gravity = -20f;
+
+        [Header("Stance")]
+        public float standHeight = 1.8f;
+        [Tooltip("Low enough that the eyes (height x eyeRatio) drop below a 0.9 m counter.")]
+        public float crouchHeight = 0.95f;
+        [Tooltip("Eye height as a share of body height.")]
+        public float eyeRatio = 0.92f;
+        public float stanceChangeSpeed = 6f;
+        [Tooltip("Visual root scaled with the body height (capsule + facing marker).")]
+        public Transform visual;
 
         [Header("Aim")]
         [Tooltip("Seconds the player keeps facing the mouse after the mouse last moved.")]
@@ -27,21 +39,28 @@ namespace Survival.Player
         InputAction _move;
         InputAction _sprint;
         InputAction _aim;
+        InputAction _crouch;
         CharacterController _cc;
         Vector3 _velocity;
         float _verticalSpeed;
         float _mouseAimTimer;
+        float _height;
         Camera _cam;
 
         public Vector3 Velocity => _velocity;
-        /// <summary>Sprint held while actually moving (and not aiming).</summary>
+        /// <summary>Sprint held while actually moving (and not aiming or crouching).</summary>
         public bool IsSprinting { get; private set; }
         /// <summary>Aim down sights held: right mouse, gamepad left trigger, or the mobile AIM button.</summary>
         public bool IsAiming { get; private set; }
+        /// <summary>Crouch toggled: C / left Ctrl, gamepad north button, or the mobile CROUCH button.</summary>
+        public bool IsCrouching { get; private set; }
+        /// <summary>Current eye height above the feet; follows the body height smoothly.</summary>
+        public float EyeHeight => _height * eyeRatio;
 
         void Awake()
         {
             _cc = GetComponent<CharacterController>();
+            _height = standHeight;
 
             _move = new InputAction("Move", InputActionType.Value, expectedControlType: "Vector2");
             _move.AddCompositeBinding("2DVector")
@@ -60,11 +79,17 @@ namespace Survival.Player
             _aim = new InputAction("Aim", InputActionType.Button);
             _aim.AddBinding("<Mouse>/rightButton");
             _aim.AddBinding("<Gamepad>/leftTrigger");
+
+            _crouch = new InputAction("Crouch", InputActionType.Button);
+            _crouch.AddBinding("<Keyboard>/c");
+            _crouch.AddBinding("<Keyboard>/leftCtrl");
+            _crouch.AddBinding("<Gamepad>/buttonNorth");
+            _crouch.performed += _ => IsCrouching = !IsCrouching;
         }
 
-        void OnEnable() { _move.Enable(); _sprint.Enable(); _aim.Enable(); }
-        void OnDisable() { _move.Disable(); _sprint.Disable(); _aim.Disable(); }
-        void OnDestroy() { _move.Dispose(); _sprint.Dispose(); _aim.Dispose(); }
+        void OnEnable() { _move.Enable(); _sprint.Enable(); _aim.Enable(); _crouch.Enable(); }
+        void OnDisable() { _move.Disable(); _sprint.Disable(); _aim.Disable(); _crouch.Disable(); }
+        void OnDestroy() { _move.Dispose(); _sprint.Dispose(); _aim.Dispose(); _crouch.Dispose(); }
 
         void Start()
         {
@@ -89,8 +114,11 @@ namespace Survival.Player
             Vector3 moveDir = fwd * input.y + right * input.x;
 
             IsAiming = _aim.IsPressed();
-            IsSprinting = !IsAiming && _sprint.IsPressed() && input.sqrMagnitude > 0.04f;
-            float speed = IsAiming ? aimSpeed : IsSprinting ? sprintSpeed : walkSpeed;
+            bool wantSprint = !IsAiming && _sprint.IsPressed() && input.sqrMagnitude > 0.04f;
+            if (wantSprint && IsCrouching) IsCrouching = false; // sprinting stands you up
+            IsSprinting = wantSprint;
+
+            float speed = IsAiming ? aimSpeed : IsSprinting ? sprintSpeed : IsCrouching ? crouchSpeed : walkSpeed;
             _velocity = Vector3.MoveTowards(_velocity, moveDir * speed, acceleration * dt);
 
             if (_cc.isGrounded && _verticalSpeed < 0f) _verticalSpeed = -2f;
@@ -98,7 +126,17 @@ namespace Survival.Player
 
             _cc.Move((_velocity + Vector3.up * _verticalSpeed) * dt);
 
+            UpdateStance(dt);
             UpdateFacing(moveDir, dt);
+        }
+
+        void UpdateStance(float dt)
+        {
+            float target = IsCrouching ? crouchHeight : standHeight;
+            _height = Mathf.MoveTowards(_height, target, stanceChangeSpeed * dt);
+            _cc.height = _height;
+            _cc.center = new Vector3(0f, _height * 0.5f, 0f);
+            if (visual) visual.localScale = new Vector3(1f, _height / standHeight, 1f);
         }
 
         void UpdateFacing(Vector3 moveDir, float dt)

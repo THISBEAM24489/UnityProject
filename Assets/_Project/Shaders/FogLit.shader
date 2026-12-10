@@ -148,6 +148,8 @@ Shader "Survival/FogLit"
                     half3 unseen = half3(0.015, 0.016, 0.022) + top * half3(0.07, 0.075, 0.09);
                     half grey = dot(lit, half3(0.299, 0.587, 0.114));
                     half3 memory = lerp(lit, grey.xxx * half3(0.85, 0.9, 1.05), 0.7) * 0.32;
+                    // Remembered walls sit back further than floors so the lit beam stays the focus.
+                    memory *= lerp(1.0, 0.6, 1.0 - abs(n.y));
 
                     half e = max(_FogExplored, 0.01);
                     lit = f < e

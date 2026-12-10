@@ -52,6 +52,7 @@ namespace Survival.Fog
 
         [Header("Rays")]
         [Range(64, 2048)] public int rayCount = 720;
+        [Tooltip("Used only when the viewer has no IsoPlayerController; otherwise its EyeHeight (stance) is used.")]
         public float eyeHeight = 1.2f;
         [Tooltip("Extra distance past a ray hit that still counts as visible, so the near wall face and top are lit.")]
         public float wallMargin = 0.3f;
@@ -83,6 +84,8 @@ namespace Survival.Fog
         float _timer;
         IsoPlayerController _controller;
         float _curCone, _curRadius;
+        Vector3 _eye;
+        float _facing;
 
         void OnEnable()
         {
@@ -142,11 +145,14 @@ namespace Survival.Fog
             _curCone = Mathf.Lerp(_curCone, wantCone, k);
             _curRadius = Mathf.Lerp(_curRadius, wantRadius, k);
 
-            Vector3 eye = viewer.position + Vector3.up * eyeHeight;
+            float eyeH = _controller ? _controller.EyeHeight : eyeHeight;
+            Vector3 eye = viewer.position + Vector3.up * eyeH;
             CastRays(eye);
 
             Vector3 fwd = viewer.forward;
             float facing = Mathf.Atan2(fwd.z, fwd.x);
+            _eye = eye;
+            _facing = facing;
             Shader.SetGlobalVector(FogEyeId, new Vector4(eye.x, eye.y, eye.z, facing));
             Shader.SetGlobalVector(FogConeId, new Vector4(_curCone * 0.5f * Mathf.Deg2Rad, _curRadius,
                 peripheralAngle * 0.5f * Mathf.Deg2Rad, peripheralRadius));
@@ -191,15 +197,35 @@ namespace Survival.Fog
             _raysTex.Apply(false);
         }
 
-        /// <summary>Same rules as the shader, per grid cell: marks explored ground and keeps a CPU copy.</summary>
+        /// <summary>
+        /// In-sight value (0..1, peripheral gives peripheralLevel) for a point offset (cx, cz) from
+        /// the eye. Same rules as the shader's SightAt.
+        /// </summary>
+        float SightOffset(float cx, float cz, float facing)
+        {
+            float d = Mathf.Sqrt(cx * cx + cz * cz);
+            if (d >= MaxRange || _hit == null) return 0f;
+            float twoPi = Mathf.PI * 2f;
+            float a = Mathf.Atan2(cz, cx);
+            float u = (a + Mathf.PI) / twoPi * rayCount - 0.5f;
+            int r0 = Mathf.FloorToInt(u);
+            float t = u - r0;
+            r0 = (r0 % rayCount + rayCount) % rayCount;
+            int r1 = (r0 + 1) % rayCount;
+            float hit = Mathf.Lerp(_hit[r0], _hit[r1], t);
+            if (d > hit + wallMargin) return 0f;
+
+            float off = Mathf.Abs(Mathf.DeltaAngle(facing * Mathf.Rad2Deg, a * Mathf.Rad2Deg));
+            float cone = (off <= _curCone * 0.5f && d <= _curRadius) ? 1f : 0f;
+            float peri = (off <= peripheralAngle * 0.5f && d <= peripheralRadius) ? peripheralLevel : 0f;
+            float near = d <= awarenessRadius ? 1f : 0f;
+            return Mathf.Max(cone, Mathf.Max(peri, near));
+        }
+
+        /// <summary>Marks explored ground and keeps a CPU copy of in-sight per grid cell.</summary>
         void UpdateGrid(Vector3 eye, float facing)
         {
-            float maxRange = MaxRange;
-            float twoPi = Mathf.PI * 2f;
-            float halfCone = _curCone * 0.5f * Mathf.Deg2Rad;
-            float halfPeri = peripheralAngle * 0.5f * Mathf.Deg2Rad;
             float ex = eye.x, ez = eye.z;
-
             for (int y = 0; y < _h; y++)
             {
                 float cz = worldOrigin.y + (y + 0.5f) * cellSize - ez;
@@ -207,31 +233,18 @@ namespace Survival.Fog
                 {
                     int i = y * _w + x;
                     float cx = worldOrigin.x + (x + 0.5f) * cellSize - ex;
-                    float d = Mathf.Sqrt(cx * cx + cz * cz);
-
-                    float vis = 0f;
-                    if (d < maxRange)
-                    {
-                        float a = Mathf.Atan2(cz, cx);
-                        float u = (a + Mathf.PI) / twoPi * rayCount - 0.5f;
-                        int r0 = Mathf.FloorToInt(u);
-                        float t = u - r0;
-                        r0 = (r0 % rayCount + rayCount) % rayCount;
-                        int r1 = (r0 + 1) % rayCount;
-                        float hit = Mathf.Lerp(_hit[r0], _hit[r1], t);
-                        if (d <= hit + wallMargin)
-                        {
-                            float off = Mathf.Abs(Mathf.DeltaAngle(facing * Mathf.Rad2Deg, a * Mathf.Rad2Deg)) * Mathf.Deg2Rad;
-                            float cone = (off <= halfCone && d <= _curRadius) ? 1f : 0f;
-                            float peri = (off <= halfPeri && d <= peripheralRadius) ? peripheralLevel : 0f;
-                            float near = d <= awarenessRadius ? 1f : 0f;
-                            vis = Mathf.Max(cone, Mathf.Max(peri, near));
-                        }
-                    }
+                    float vis = SightOffset(cx, cz, facing);
                     _vis[i] = vis;
                     if (vis > 0.3f) _seen[i] = true;
                 }
             }
+        }
+
+        /// <summary>Exact in-sight value right now for a world point (0 = hidden, 1 = in the cone).</summary>
+        public float InSight(Vector3 worldPos)
+        {
+            if (!viewer || _hit == null) return 0f;
+            return SightOffset(worldPos.x - _eye.x, worldPos.z - _eye.z, _facing);
         }
 
         /// <summary>0 = unseen, exploredLevel = remembered, 1 = in sight (peripheral gives peripheralLevel).</summary>

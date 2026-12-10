@@ -3,6 +3,7 @@ using Survival.CameraRig;
 using Survival.Fog;
 using Survival.Player;
 using Survival.UI;
+using Survival.World;
 using UnityEditor;
 using UnityEditor.SceneManagement;
 using UnityEngine;
@@ -38,8 +39,9 @@ namespace Survival.EditorTools
         static float X(float px) => (px - PlanLeft) * S;
         static float Z(float py) => (PlanBottom - py) * S;
 
-        static Material _floor, _wall, _porch, _ground, _furniture, _soft, _tile, _player, _accent;
-        static Transform _walls, _floors, _props;
+        static Material _floor, _wall, _porch, _ground, _furniture, _soft, _tile, _player, _accent, _door, _enemy, _loot;
+        static Transform _walls, _floors, _props, _doors;
+        static int _doorCount;
 
         [MenuItem("Survival/Build Interior Test Scene")]
         public static void BuildMenu() => Build();
@@ -58,6 +60,9 @@ namespace Survival.EditorTools
             _tile = Mat("Tile", shader, new Color(0.7f, 0.76f, 0.78f));
             _player = Mat("Player", shader, new Color(0.15f, 0.5f, 0.95f));
             _accent = Mat("PlayerFacing", shader, new Color(1f, 0.8f, 0.2f));
+            _door = Mat("Door", shader, new Color(0.42f, 0.3f, 0.2f));
+            _enemy = Mat("DummyEnemy", shader, new Color(0.9f, 0.2f, 0.18f));
+            _loot = Mat("Loot", shader, new Color(1f, 0.78f, 0.15f));
             _player.SetFloat("_NoCut", 1f);
             _accent.SetFloat("_NoCut", 1f);
 
@@ -74,6 +79,8 @@ namespace Survival.EditorTools
             _floors = Child("Floors", house);
             _walls = Child("Walls", house);
             _props = Child("Props", house);
+            _doors = Child("Doors", house);
+            _doorCount = 0;
 
             BuildFloors();
             BuildWalls();
@@ -86,14 +93,26 @@ namespace Survival.EditorTools
             var cc = player.AddComponent<CharacterController>();
             cc.height = 1.8f; cc.radius = 0.3f; cc.center = new Vector3(0, 0.9f, 0);
             cc.stepOffset = 0.3f; cc.skinWidth = 0.02f;
-            var body = Box("Body", player.transform, new Vector3(0, 0.9f, 0), Vector3.one, _player, PrimitiveType.Capsule);
+            var visual = Child("Visual", player.transform);
+            var body = Box("Body", visual, new Vector3(0, 0.9f, 0), Vector3.one, _player, PrimitiveType.Capsule);
             body.transform.localScale = new Vector3(0.6f, 0.9f, 0.6f);
             Object.DestroyImmediate(body.GetComponent<Collider>());
             body.layer = 2;
-            var nose = Box("Facing", player.transform, new Vector3(0, 1.35f, 0.32f), new Vector3(0.2f, 0.12f, 0.25f), _accent);
+            var nose = Box("Facing", visual, new Vector3(0, 1.35f, 0.32f), new Vector3(0.2f, 0.12f, 0.25f), _accent);
             Object.DestroyImmediate(nose.GetComponent<Collider>());
             nose.layer = 2;
             var controller = player.AddComponent<IsoPlayerController>();
+            controller.visual = visual;
+            var interactor = player.AddComponent<PlayerInteractor>();
+
+            // Aim line (unlit so it reads in the dark)
+            var lineGo = new GameObject("AimLine") { layer = 2 };
+            lineGo.transform.SetParent(player.transform, false);
+            var lr = lineGo.AddComponent<LineRenderer>();
+            lr.sharedMaterial = UnlitMat("AimLine", new Color(1f, 0.85f, 0.3f));
+            lr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            lr.numCapVertices = 2;
+            lineGo.AddComponent<AimLine>().controller = controller;
 
             // Camera
             var camGo = new GameObject("Main Camera") { tag = "MainCamera" };
@@ -117,12 +136,13 @@ namespace Survival.EditorTools
             fog.worldSize = new Vector2(X(1238) + 3f, Z(145) + 3f);
             fog.cellSize = 0.1f;
 
-            BuildUI();
+            BuildTestActors();
+            interactor.prompt = BuildUI();
 
             Directory(Root + "/Scenes");
             EditorSceneManager.SaveScene(scene, ScenePath);
             AddToBuildSettings(ScenePath);
-            return $"Built {ScenePath}: {_walls.childCount} wall pieces, {_props.childCount} props, house {X(1238):F2} x {Z(145):F2} m";
+            return $"Built {ScenePath}: {_walls.childCount} wall pieces, {_props.childCount} props, {_doorCount} doors, house {X(1238):F2} x {Z(145):F2} m";
         }
 
         // ---------------------------------------------------------------- layout (plan pixels)
@@ -189,7 +209,8 @@ namespace Survival.EditorTools
         static void BuildProps()
         {
             // Kitchen
-            Solid("Counter_Back", 115, 150, 675, 215, 0.9f, _furniture);
+            Solid("Counter_Back", 115, 150, 595, 215, 0.9f, _furniture);
+            Solid("Fridge", 600, 150, 670, 225, 1.85f, _wall);
             Solid("Counter_West", 115, 215, 180, 515, 0.9f, _furniture);
             Solid("Island", 290, 325, 510, 435, 0.9f, _furniture);
             // Dining
@@ -200,6 +221,7 @@ namespace Survival.EditorTools
             Solid("Sofa_East", 415, 825, 500, 1050, 0.8f, _soft);
             Solid("Sofa_South", 205, 1095, 400, 1170, 0.8f, _soft);
             Solid("MediaConsole", 505, 840, 545, 1035, 0.6f, _furniture);
+            Solid("Bookshelf", 640, 1060, 670, 1180, 2.0f, _furniture);
             Solid("Armchair", 145, 760, 230, 845, 0.8f, _soft);
             // Primary suite
             Solid("Bed_Primary", 1005, 520, 1215, 680, 0.6f, _soft);
@@ -216,8 +238,53 @@ namespace Survival.EditorTools
             // Bedrooms
             Solid("Bed_1", 980, 1000, 1120, 1200, 0.6f, _soft);
             Solid("Bed_2", 660, 1565, 860, 1710, 0.6f, _soft);
+            Solid("Wardrobe_2", 880, 1720, 1000, 1782, 2.0f, _furniture);
             // Rear porch
             Solid("PorchTable", 1000, 330, 1050, 380, 0.5f, _furniture);
+        }
+
+        // ---------------------------------------------------------------- test actors
+
+        /// <summary>Dummy enemies on patrol (hidden unless in sight) and loot crates (remembered once seen).</summary>
+        static void BuildTestActors()
+        {
+            var root = new GameObject("TestActors").transform;
+            Dummy(root, "Dummy_Primary", (870, 470), (1180, 470), (1180, 760));
+            Dummy(root, "Dummy_Bedroom1", (900, 1260), (1200, 1260), (1200, 1050));
+            Dummy(root, "Dummy_Dining", (250, 480), (600, 480), (600, 760));
+
+            Loot(root, 760, 520);   // walk-in closet
+            Loot(root, 770, 1150);  // laundry
+            Loot(root, 950, 1500);  // bedroom 2
+            Loot(root, 1150, 880);  // primary bath
+            Loot(root, 220, 380);   // kitchen
+        }
+
+        static void Dummy(Transform root, string name, params (float x, float y)[] path)
+        {
+            var go = new GameObject(name) { layer = 2 };
+            go.transform.SetParent(root, false);
+            go.transform.position = new Vector3(X(path[0].x), 0f, Z(path[0].y));
+            var body = Box("Body", go.transform, new Vector3(0, 0.9f, 0), new Vector3(0.6f, 0.9f, 0.6f), _enemy, PrimitiveType.Capsule);
+            Object.DestroyImmediate(body.GetComponent<Collider>());
+            body.layer = 2;
+            var eye = Box("Facing", go.transform, new Vector3(0, 1.35f, 0.32f), new Vector3(0.2f, 0.12f, 0.25f), _accent);
+            Object.DestroyImmediate(eye.GetComponent<Collider>());
+            eye.layer = 2;
+            var patrol = go.AddComponent<PatrolMover>();
+            patrol.waypoints = System.Array.ConvertAll(path, p => new Vector3(X(p.x), 0f, Z(p.y)));
+            var hide = go.AddComponent<FogHideable>();
+            hide.mode = FogHideable.Mode.Dynamic;
+            hide.checkHeight = 1.0f;
+        }
+
+        static void Loot(Transform root, float px, float py)
+        {
+            var go = Box("LootCrate", root, new Vector3(X(px), 0.2f, Z(py)), new Vector3(0.45f, 0.4f, 0.35f), _loot);
+            go.layer = 2;
+            var hide = go.AddComponent<FogHideable>();
+            hide.mode = FogHideable.Mode.Static;
+            hide.checkHeight = 0f;
         }
 
         // ---------------------------------------------------------------- helpers
@@ -242,6 +309,8 @@ namespace Survival.EditorTools
         /// <summary>Horizontal wall (along X) at plan row py, from px x0 to x1, with door openings.</summary>
         static void HWall(float py, float x0, float x1, float thick, params (float a, float b)[] openings)
         {
+            foreach (var (a, b) in openings)
+                MakeDoor(new Vector3(X(a), 0f, Z(py)), Vector3.right, X(b) - X(a), thick);
             foreach (var (a, b) in Segments(x0, x1, openings))
             {
                 float ea = a == x0 ? thick * 0.5f : 0f, eb = b == x1 ? thick * 0.5f : 0f;
@@ -255,6 +324,8 @@ namespace Survival.EditorTools
         /// <summary>Vertical wall (along Z) at plan column px, from py y0 to y1, with door openings.</summary>
         static void VWall(float px, float y0, float y1, float thick, params (float a, float b)[] openings)
         {
+            foreach (var (a, b) in openings)
+                MakeDoor(new Vector3(X(px), 0f, Z(a)), Vector3.back, Z(a) - Z(b), thick);
             foreach (var (a, b) in Segments(y0, y1, openings))
             {
                 float ea = a == y0 ? thick * 0.5f : 0f, eb = b == y1 ? thick * 0.5f : 0f;
@@ -263,6 +334,34 @@ namespace Survival.EditorTools
                     new Vector3(thick, WallHeight, za - zb), _wall);
                 go.isStatic = true;
             }
+        }
+
+        /// <summary>Hinged door filling an opening, plus a lintel from 2.1 m to the wall top.</summary>
+        static void MakeDoor(Vector3 hinge, Vector3 along, float width, float wallThick)
+        {
+            const float doorHeight = 2.1f;
+            _doorCount++;
+            var hingeGo = new GameObject($"Door_{_doorCount:00}");
+            hingeGo.transform.SetParent(_doors, false);
+            hingeGo.transform.position = hinge;
+            var door = hingeGo.AddComponent<Door>();
+            door.panelDirection = along;
+            door.width = width;
+
+            bool alongX = Mathf.Abs(along.x) > 0.5f;
+            float w = width - 0.04f, t = 0.05f;
+            var panel = Box("Panel", hingeGo.transform, along * (width * 0.5f) + Vector3.up * (doorHeight * 0.5f),
+                alongX ? new Vector3(w, doorHeight, t) : new Vector3(t, doorHeight, w), _door);
+            panel.isStatic = false;
+            var knob = Box("Handle", panel.transform, Vector3.zero, Vector3.one, _accent);
+            Object.DestroyImmediate(knob.GetComponent<Collider>());
+            knob.transform.localScale = alongX ? new Vector3(0.06f / w, 0.04f / doorHeight, 3f) : new Vector3(3f, 0.04f / doorHeight, 0.06f / w);
+            knob.transform.localPosition = (alongX ? Vector3.right : Vector3.forward) * 0.4f * (alongX ? 1f : -1f);
+
+            float lintelH = WallHeight - doorHeight;
+            var lintel = Box("Lintel", _walls, hinge + along * (width * 0.5f) + Vector3.up * (doorHeight + lintelH * 0.5f),
+                alongX ? new Vector3(width, lintelH, wallThick) : new Vector3(wallThick, lintelH, width), _wall);
+            lintel.isStatic = true;
         }
 
         static IEnumerable<(float, float)> Segments(float start, float end, (float a, float b)[] openings)
@@ -313,6 +412,19 @@ namespace Survival.EditorTools
             return m;
         }
 
+        static Material UnlitMat(string name, Color c)
+        {
+            Directory(MatDir);
+            string path = $"{MatDir}/{name}.mat";
+            var shader = Shader.Find("Universal Render Pipeline/Unlit");
+            var m = AssetDatabase.LoadAssetAtPath<Material>(path);
+            if (!m) { m = new Material(shader); AssetDatabase.CreateAsset(m, path); }
+            m.shader = shader;
+            m.SetColor("_BaseColor", c);
+            EditorUtility.SetDirty(m);
+            return m;
+        }
+
         static void Directory(string path)
         {
             if (AssetDatabase.IsValidFolder(path)) return;
@@ -331,7 +443,7 @@ namespace Survival.EditorTools
 
         // ---------------------------------------------------------------- UI
 
-        static void BuildUI()
+        static Text BuildUI()
         {
             var es = new GameObject("EventSystem");
             es.AddComponent<EventSystem>();
@@ -358,7 +470,7 @@ namespace Survival.EditorTools
             hrt.sizeDelta = new Vector2(1600, 60);
             var ht = help.GetComponent<Text>();
             ht.font = font; ht.fontSize = 26; ht.color = new Color(1, 1, 1, 0.75f);
-            ht.text = "WASD move  ·  mouse look  ·  Shift sprint  ·  Right mouse aim  ·  F2 touch controls";
+            ht.text = "WASD move  ·  mouse look  ·  Shift sprint  ·  Right mouse aim  ·  C crouch  ·  E door  ·  F2 touch controls";
 
             // Mobile controls root
             var mobile = new GameObject("MobileControls", typeof(RectTransform));
@@ -393,18 +505,45 @@ namespace Survival.EditorTools
             aim.AddComponent<OnScreenButton>().controlPath = "<Gamepad>/leftTrigger";
             Label(aim.transform, "AIM", font);
 
+            // Use (doors) and crouch buttons
+            var use = UIImage("UseButton", mobile.transform, knobSprite, new Color(0.5f, 1f, 0.5f, 0.45f), 140);
+            var urt = use.GetComponent<RectTransform>();
+            urt.anchorMin = urt.anchorMax = new Vector2(1, 0);
+            urt.anchoredPosition = new Vector2(-200, 420);
+            use.AddComponent<OnScreenButton>().controlPath = "<Gamepad>/buttonWest";
+            Label(use.transform, "USE", font);
+
+            var crouch = UIImage("CrouchButton", mobile.transform, knobSprite, new Color(0.8f, 0.6f, 1f, 0.45f), 140);
+            var crt = crouch.GetComponent<RectTransform>();
+            crt.anchorMin = crt.anchorMax = new Vector2(1, 0);
+            crt.anchoredPosition = new Vector2(-420, 160);
+            crouch.AddComponent<OnScreenButton>().controlPath = "<Gamepad>/buttonNorth";
+            Label(crouch.transform, "CROUCH", font, 24);
+
             var mc = canvasGo.AddComponent<MobileControls>();
             mc.controlsRoot = mobile;
+
+            // Interaction prompt (bottom centre)
+            var promptGo = new GameObject("Prompt", typeof(RectTransform), typeof(Text));
+            promptGo.transform.SetParent(canvasGo.transform, false);
+            var prt = promptGo.GetComponent<RectTransform>();
+            prt.anchorMin = prt.anchorMax = prt.pivot = new Vector2(0.5f, 0);
+            prt.anchoredPosition = new Vector2(0, 120);
+            prt.sizeDelta = new Vector2(600, 60);
+            var pt = promptGo.GetComponent<Text>();
+            pt.font = font; pt.fontSize = 32; pt.alignment = TextAnchor.MiddleCenter; pt.color = Color.white;
+            pt.raycastTarget = false; pt.enabled = false;
+            return pt;
         }
 
-        static void Label(Transform parent, string text, Font font)
+        static void Label(Transform parent, string text, Font font, int size = 30)
         {
             var label = new GameObject("Label", typeof(RectTransform), typeof(Text));
             label.transform.SetParent(parent, false);
             var lrt = label.GetComponent<RectTransform>();
             lrt.anchorMin = Vector2.zero; lrt.anchorMax = Vector2.one; lrt.offsetMin = lrt.offsetMax = Vector2.zero;
             var lt = label.GetComponent<Text>();
-            lt.font = font; lt.fontSize = 30; lt.alignment = TextAnchor.MiddleCenter; lt.color = Color.white;
+            lt.font = font; lt.fontSize = size; lt.alignment = TextAnchor.MiddleCenter; lt.color = Color.white;
             lt.text = text; lt.raycastTarget = false;
         }
 
