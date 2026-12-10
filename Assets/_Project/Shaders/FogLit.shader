@@ -1,5 +1,7 @@
 // Greybox surface shader for the interior demo (URP).
-// - Simple half-lambert main light + flat ambient (no baking needed).
+// - Real lighting: sky ambient (with SSAO where enabled), sun with shadows, room lights with local
+//   shadows. Unseen and remembered areas use a fixed reference shading, so the fog look does not
+//   depend on the lighting.
 // - Fog of war (data from Survival.Fog.FogOfWar):
 //   * In sight is computed per pixel from the GPU vision map (_FogFaces; CPU rays _FogRays as a
 //     fallback) and the vision cone,
@@ -73,6 +75,12 @@ Shader "Survival/FogLit"
             HLSLPROGRAM
             #pragma vertex vert
             #pragma fragment frag
+            #pragma multi_compile _ _MAIN_LIGHT_SHADOWS _MAIN_LIGHT_SHADOWS_CASCADE _MAIN_LIGHT_SHADOWS_SCREEN
+            #pragma multi_compile _ _ADDITIONAL_LIGHTS_VERTEX _ADDITIONAL_LIGHTS
+            #pragma multi_compile _ _FORWARD_PLUS
+            #pragma multi_compile_fragment _ _ADDITIONAL_LIGHT_SHADOWS
+            #pragma multi_compile_fragment _ _SHADOWS_SOFT _SHADOWS_SOFT_LOW _SHADOWS_SOFT_MEDIUM _SHADOWS_SOFT_HIGH
+            #pragma multi_compile_fragment _ _SCREEN_SPACE_OCCLUSION
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
 
             #include "FogCommon.hlsl"
@@ -136,9 +144,32 @@ Shader "Survival/FogLit"
                 ApplyOccluderFade(i.positionWS, i.positionCS);
 
                 float3 n = normalize(i.normalWS);
-                Light light = GetMainLight();
-                half ndl = dot(n, light.direction) * 0.5 + 0.5;
-                half3 lit = _BaseColor.rgb * (0.35 + 0.75 * ndl * ndl * light.color);
+                Light light = GetMainLight(TransformWorldToShadowCoord(i.positionWS));
+                half ndlRef = dot(n, light.direction) * 0.5 + 0.5;
+                // Reference shading (independent of the lighting) for the grey look of unseen and remembered areas.
+                half3 refLit = _BaseColor.rgb * (0.35 + 0.75 * ndlRef * ndlRef);
+
+                // Real lighting: sky ambient + sun (with shadows) + room lights (with local shadows).
+                float2 screenUV = GetNormalizedScreenSpaceUV(i.positionCS);
+                half aoDirect = 1, aoIndirect = 1;
+                #if defined(_SCREEN_SPACE_OCCLUSION)
+                AmbientOcclusionFactor ao = GetScreenSpaceAmbientOcclusion(screenUV);
+                aoDirect = ao.directAmbientOcclusion; aoIndirect = ao.indirectAmbientOcclusion;
+                #endif
+                half ndl = saturate(dot(n, light.direction));
+                half3 incoming = SampleSH(n) * aoIndirect
+                               + light.color * (ndl * light.shadowAttenuation * light.distanceAttenuation * aoDirect);
+                #if defined(_ADDITIONAL_LIGHTS) || defined(_FORWARD_PLUS)
+                InputData inputData = (InputData)0;
+                inputData.positionWS = i.positionWS;
+                inputData.normalizedScreenSpaceUV = screenUV;
+                uint lightCount = GetAdditionalLightsCount();
+                LIGHT_LOOP_BEGIN(lightCount)
+                    Light l = GetAdditionalLight(lightIndex, i.positionWS, half4(1, 1, 1, 1));
+                    incoming += l.color * (l.distanceAttenuation * l.shadowAttenuation * saturate(dot(n, l.direction)) * aoDirect);
+                LIGHT_LOOP_END
+                #endif
+                half3 lit = _BaseColor.rgb * incoming;
 
                 if (_FogEnabled > 0.5)
                 {
@@ -197,8 +228,8 @@ Shader "Survival/FogLit"
 
                     // Never-seen and remembered areas share one look (grey, walls darker than floors);
                     // only the brightness differs. Wall tops keep an optional faint outline.
-                    half grey = dot(lit, half3(0.299, 0.587, 0.114));
-                    half3 dimmed = lerp(lit, grey.xxx * half3(0.85, 0.9, 1.05), _FogLook.y);
+                    half grey = dot(refLit, half3(0.299, 0.587, 0.114));
+                    half3 dimmed = lerp(refLit, grey.xxx * half3(0.85, 0.9, 1.05), _FogLook.y);
                     dimmed *= lerp(1.0, _FogLook.z, 1.0 - abs(n.y));
                     half3 memory = dimmed * _FogLook.x;
                     half top = step(0.9, n.y) * step(1.5, i.positionWS.y);
@@ -211,6 +242,47 @@ Shader "Survival/FogLit"
                 }
                 return half4(lit, _BaseColor.a);
             }
+            ENDHLSL
+        }
+
+        Pass
+        {
+            Name "ShadowCaster"
+            Tags { "LightMode" = "ShadowCaster" }
+            ZWrite On
+            ZTest LEqual
+            ColorMask 0
+
+            HLSLPROGRAM
+            #pragma vertex vert
+            #pragma fragment frag
+            #pragma multi_compile_vertex _ _CASTING_PUNCTUAL_LIGHT_SHADOW
+            #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Shadows.hlsl"
+            float3 _LightDirection;
+            float3 _LightPosition;
+            struct Attributes { float4 positionOS : POSITION; float3 normalOS : NORMAL; };
+            struct Varyings { float4 positionCS : SV_POSITION; };
+            Varyings vert(Attributes i)
+            {
+                Varyings o;
+                float3 posWS = TransformObjectToWorld(i.positionOS.xyz);
+                float3 nWS = TransformObjectToWorldNormal(i.normalOS);
+                #if defined(_CASTING_PUNCTUAL_LIGHT_SHADOW)
+                float3 toLight = normalize(_LightPosition - posWS);
+                #else
+                float3 toLight = _LightDirection;
+                #endif
+                float4 cs = TransformWorldToHClip(ApplyShadowBias(posWS, nWS, toLight));
+                #if UNITY_REVERSED_Z
+                cs.z = min(cs.z, UNITY_NEAR_CLIP_VALUE);
+                #else
+                cs.z = max(cs.z, UNITY_NEAR_CLIP_VALUE);
+                #endif
+                o.positionCS = cs;
+                return o;
+            }
+            // Cut-away storeys and roofs keep casting shadows, so interiors stay shaded under them.
+            half4 frag(Varyings i) : SV_Target { return 0; }
             ENDHLSL
         }
 

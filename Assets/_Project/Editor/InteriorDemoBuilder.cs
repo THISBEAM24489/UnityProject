@@ -10,6 +10,8 @@ using UnityEngine;
 using UnityEngine.EventSystems;
 using UnityEngine.InputSystem.OnScreen;
 using UnityEngine.InputSystem.UI;
+using UnityEngine.Rendering;
+using UnityEngine.Rendering.Universal;
 using UnityEngine.SceneManagement;
 using UnityEngine.UI;
 
@@ -83,9 +85,23 @@ namespace Survival.EditorTools
             var lightGo = new GameObject("Sun");
             var light = lightGo.AddComponent<Light>();
             light.type = LightType.Directional;
-            light.intensity = 1.1f;
-            light.shadows = LightShadows.None;
-            lightGo.transform.rotation = Quaternion.Euler(55f, -35f, 0f);
+            // Warm afternoon sun with soft shadows, plus a cool sky / warm bounce ambient.
+            light.color = new Color(1f, 0.93f, 0.82f);
+            light.intensity = 1.6f;
+            light.shadows = LightShadows.Soft;
+            light.shadowStrength = 0.85f;
+            light.shadowBias = 0.05f; light.shadowNormalBias = 0.4f;
+            lightGo.transform.rotation = Quaternion.Euler(50f, -35f, 0f);
+            RenderSettings.ambientMode = AmbientMode.Trilight;
+            RenderSettings.ambientSkyColor = new Color(0.62f, 0.68f, 0.78f);
+            RenderSettings.ambientEquatorColor = new Color(0.5f, 0.48f, 0.45f);
+            RenderSettings.ambientGroundColor = new Color(0.28f, 0.25f, 0.22f);
+            var sh = new SphericalHarmonicsL2();
+            sh.AddAmbientLight(new Color(0.36f, 0.36f, 0.37f));
+            sh.AddDirectionalLight(Vector3.up, new Color(0.3f, 0.36f, 0.48f), 1f);
+            sh.AddDirectionalLight(Vector3.down, new Color(0.12f, 0.09f, 0.06f), 1f);
+            RenderSettings.ambientProbe = sh;
+            RenderSettings.sun = light;
 
             var house = new GameObject("House").transform;
             _floors = Child("Floors", house);
@@ -177,6 +193,22 @@ namespace Survival.EditorTools
             var markers = fog.gameObject.AddComponent<NoiseMarkers>();
             markers.fog = fog;
             markers.markerMaterial = UnlitMat("NoiseMarker", new Color(1f, 0.55f, 0.15f));
+
+            // Room lights (warm, local shadows near the player) and a gentle colour grade.
+            var lightsRoot = Child("RoomLights", house);
+            AddRoomLights(lightsRoot, levels.footprint, 0f);
+            AddRoomLights(level2, new[] { PlanRect(100, 145, 675, 1195) }, Level2);
+            var lighting = new GameObject("Lighting");
+            var shadowsMgr = lighting.AddComponent<LocalLightShadows>();
+            shadowsMgr.viewer = player.transform;
+            shadowsMgr.roots = new[] { house, GameObject.Find("House2") ? GameObject.Find("House2").transform : null };
+            var grade = new GameObject("LookGrade").AddComponent<Volume>();
+            grade.isGlobal = true;
+            grade.sharedProfile = LookGradeProfile();
+            var camData = camGo.GetComponent<UniversalAdditionalCameraData>() ?? camGo.AddComponent<UniversalAdditionalCameraData>();
+            camData.renderPostProcessing = true;
+            camData.renderShadows = true;
+            camData.antialiasing = AntialiasingMode.FastApproximateAntialiasing;
 
             BuildTestActors();
             interactor.prompt = BuildUI();
@@ -509,6 +541,70 @@ namespace Survival.EditorTools
             return m;
         }
 
+        /// <summary>
+        /// Warm ceiling lights on a ~3.4 m grid over the given floor areas (skipping spots inside walls
+        /// and lights closer than 1.6 m to another). Shadows are switched on near the player by LocalLightShadows.
+        /// </summary>
+        static void AddRoomLights(Transform parent, Rect[] areas, float baseY)
+        {
+            Physics.SyncTransforms();
+            var placed = new List<Vector3>();
+            foreach (var l in Object.FindObjectsByType<Light>(FindObjectsSortMode.None))
+                if (l.name.StartsWith("RoomLight")) placed.Add(l.transform.position);
+            const float cell = 3.4f;
+            int mask = ~((1 << 2) | (1 << 6));
+            foreach (var a in areas)
+            {
+                int nx = Mathf.Max(1, Mathf.CeilToInt(a.width / cell)), nz = Mathf.Max(1, Mathf.CeilToInt(a.height / cell));
+                for (int ix = 0; ix < nx; ix++)
+                for (int iz = 0; iz < nz; iz++)
+                {
+                    var c = new Vector3(a.xMin + (ix + 0.5f) * a.width / nx, baseY + 2.1f, a.yMin + (iz + 0.5f) * a.height / nz);
+                    Vector3? spot = null;
+                    foreach (var off in new[] { Vector3.zero, new Vector3(0.5f, 0, 0), new Vector3(-0.5f, 0, 0), new Vector3(0, 0, 0.5f), new Vector3(0, 0, -0.5f) })
+                        if (!Physics.CheckSphere(c + off, 0.3f, mask, QueryTriggerInteraction.Ignore)) { spot = c + off; break; }
+                    if (spot == null) continue;
+                    bool near = false;
+                    foreach (var q in placed) if ((q - spot.Value).sqrMagnitude < 1.6f * 1.6f) { near = true; break; }
+                    if (near) continue;
+                    placed.Add(spot.Value);
+                    var go = new GameObject("RoomLight");
+                    go.transform.SetParent(parent, false);
+                    go.transform.position = spot.Value;
+                    var l = go.AddComponent<Light>();
+                    l.type = LightType.Point;
+                    l.color = new Color(1f, 0.85f, 0.66f);
+                    l.range = 4.2f;
+                    l.intensity = 2.2f;
+                    l.shadows = LightShadows.None;
+                    l.shadowStrength = 0.9f;
+                    l.shadowNearPlane = 0.1f;
+                }
+            }
+        }
+
+        /// <summary>Gentle daytime grade: ACES tone mapping, a little contrast and warmth, soft bloom, light vignette.</summary>
+        static VolumeProfile LookGradeProfile()
+        {
+            const string path = "Assets/_Project/Settings/LookGrade.asset";
+            if (!AssetDatabase.IsValidFolder("Assets/_Project/Settings")) AssetDatabase.CreateFolder("Assets/_Project", "Settings");
+            var old = AssetDatabase.LoadAssetAtPath<VolumeProfile>(path);
+            if (old) AssetDatabase.DeleteAsset(path);
+            var profile = ScriptableObject.CreateInstance<VolumeProfile>();
+            AssetDatabase.CreateAsset(profile, path);
+            var tm = profile.Add<Tonemapping>(true); tm.mode.Override(TonemappingMode.ACES);
+            var ca = profile.Add<ColorAdjustments>(true);
+            ca.postExposure.Override(0.35f); ca.contrast.Override(8f); ca.saturation.Override(10f);
+            var wb = profile.Add<WhiteBalance>(true); wb.temperature.Override(6f);
+            var bloom = profile.Add<Bloom>(true);
+            bloom.threshold.Override(1.0f); bloom.intensity.Override(0.35f); bloom.scatter.Override(0.6f);
+            var vig = profile.Add<Vignette>(true); vig.intensity.Override(0.22f); vig.smoothness.Override(0.45f);
+            foreach (var c in profile.components) AssetDatabase.AddObjectToAsset(c, profile);
+            EditorUtility.SetDirty(profile);
+            AssetDatabase.SaveAssets();
+            return profile;
+        }
+
         static Rect PlanRect(float x0, float y0, float x1, float y1)
             => Rect.MinMaxRect(X(x0), Z(y1), X(x1), Z(y0));
 
@@ -625,6 +721,8 @@ namespace Survival.EditorTools
                 new LevelVisibility.Group { root = roof, level = 2 },
             };
             levels.footprint = new[] { PlanRect(165, 105, 700, 405) };
+            AddRoomLights(Child("RoomLights", house), levels.footprint, 0f);
+            AddRoomLights(up, levels.footprint, Level2);
 
             string info = $"house 2 {X(700) - X(165):F1} x {Z(105) - Z(405):F1} m, {_doorCount - doorsBefore} doors";
             _floors = keepFloors; _walls = keepWalls; _props = keepProps; _doors = keepDoors;

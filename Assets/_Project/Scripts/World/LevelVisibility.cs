@@ -19,6 +19,8 @@ namespace Survival.World
             [Tooltip("Storey this group belongs to: 0 = ground floor, 1 = first upper floor or a roof at that height.")]
             public int level;
             [NonSerialized] public Renderer[] renderers;
+            [NonSerialized] public UnityEngine.Rendering.ShadowCastingMode[] shadowModes;
+            [NonSerialized] public Light[] lights;
             [NonSerialized] public float dissolve;   // 0 = shown, 1 = gone
         }
 
@@ -45,7 +47,12 @@ namespace Survival.World
         {
             _mpb = new MaterialPropertyBlock();
             foreach (var g in groups)
+            {
                 g.renderers = g.root ? g.root.GetComponentsInChildren<Renderer>(true) : new Renderer[0];
+                g.shadowModes = new UnityEngine.Rendering.ShadowCastingMode[g.renderers.Length];
+                for (int i = 0; i < g.renderers.Length; i++) g.shadowModes[i] = g.renderers[i] ? g.renderers[i].shadowCastingMode : default;
+                g.lights = g.root ? g.root.GetComponentsInChildren<Light>(true) : new Light[0];
+            }
             Refresh();
             foreach (var g in groups) { g.dissolve = g.level <= _shownUpTo ? 0f : 1f; Apply(g); }
         }
@@ -81,10 +88,16 @@ namespace Survival.World
         void Apply(Group g)
         {
             bool visible = g.dissolve < 1f;
-            foreach (var r in g.renderers)
+            foreach (var l in g.lights) if (l) l.enabled = visible;
+            for (int i = 0; i < g.renderers.Length; i++)
             {
+                var r = g.renderers[i];
                 if (!r) continue;
-                r.enabled = visible;
+                // A cut-away storey or roof is not drawn but still casts its shadow (shaded interiors).
+                var mode = g.shadowModes[i];
+                r.shadowCastingMode = visible || mode == UnityEngine.Rendering.ShadowCastingMode.Off
+                    ? mode : UnityEngine.Rendering.ShadowCastingMode.ShadowsOnly;
+                r.enabled = visible || mode != UnityEngine.Rendering.ShadowCastingMode.Off;
                 r.GetPropertyBlock(_mpb);
                 _mpb.SetFloat(DissolveId, g.dissolve);
                 r.SetPropertyBlock(_mpb);
