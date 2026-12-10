@@ -60,15 +60,15 @@ namespace Survival.Fog
 
         [Header("Look: how dark the fog is")]
         [Tooltip("Brightness of explored (remembered) areas: 0 = black, 1 = as bright as in sight.")]
-        [Range(0f, 1f)] public float memoryBrightness = 0.32f;
+        [Range(0f, 1f)] public float memoryBrightness = 0.08f;
         [Tooltip("How grey remembered areas look: 0 = full colour, 1 = fully grey.")]
-        [Range(0f, 1f)] public float memoryDesaturation = 0.7f;
+        [Range(0f, 1f)] public float memoryDesaturation = 1f;
         [Tooltip("Extra darkening of remembered walls vs floors: 1 = same as floors, lower = darker walls.")]
         [Range(0f, 1f)] public float memoryWallBrightness = 0.6f;
         [Tooltip("Colour of never-seen areas.")]
-        public Color unseenColor = new Color(0.015f, 0.016f, 0.022f);
+        public Color unseenColor = Color.black;
         [Tooltip("Faint outline on never-seen wall tops so the floor plan stays readable (0 = off).")]
-        [Range(0f, 0.5f)] public float unseenWallTopOutline = 0.08f;
+        [Range(0f, 0.5f)] public float unseenWallTopOutline = 0.016f;
         [Tooltip("Where remembered sits between never-seen (0) and in sight (1). Mostly affects the blend.")]
         [Range(0f, 1f)] public float exploredLevel = 0.3f;
         [Tooltip("How fast newly explored ground fades in from black.")]
