@@ -39,8 +39,16 @@ namespace Survival.EditorTools
         const float ExtThick = 0.2f;
         const float IntThick = 0.12f;
 
-        static float X(float px) => (px - PlanLeft) * S;
-        static float Z(float py) => (PlanBottom - py) * S;
+        // Plan-to-world mapping. Defaults are house 1; BuildHouse2 swaps in its own plan for a while.
+        static float _mapX0, _mapZ0, _mapLeft = PlanLeft, _mapBottom = PlanBottom, _mapS = S;
+        static float X(float px) => _mapX0 + (px - _mapLeft) * _mapS;
+        static float Z(float py) => _mapZ0 + (_mapBottom - py) * _mapS;
+        static void UseMap(float x0, float z0, float left, float bottom, float s) { _mapX0 = x0; _mapZ0 = z0; _mapLeft = left; _mapBottom = bottom; _mapS = s; }
+        static void UseHouse1Map() => UseMap(0f, 0f, PlanLeft, PlanBottom, S);
+
+        // House 2 (two storeys, from the second floor plan): placed east of house 1, front door facing north.
+        const float H2X = 14f, H2Z = 2f, H2Left = 165f, H2Bottom = 405f, H2S = 0.02f;   // 535 x 300 px = 10.7 x 6.0 m
+        const float WorldMaxX = 26.2f, WorldMaxZ = 17.4f;                                 // ground and fog cover both houses
 
         static Material _glass, _floor, _wall, _porch, _ground, _furniture, _soft, _tile, _player, _accent, _door, _enemy, _loot;
         static Transform _walls, _floors, _props, _doors;
@@ -94,6 +102,7 @@ namespace Survival.EditorTools
             var level2 = BuildUpstairs(house);
             var roof = BuildRoof(house);
             var upperRoof = BuildUpperRoof(house);
+            string house2 = BuildHouse2();
 
             // Player: feet at y=0, spawns in the foyer inside the front door.
             var player = new GameObject("Player");
@@ -142,7 +151,7 @@ namespace Survival.EditorTools
             var fog = new GameObject("FogOfWar").AddComponent<FogOfWar>();
             fog.viewer = player.transform;
             fog.worldOrigin = new Vector2(-1.5f, -1.5f);
-            fog.worldSize = new Vector2(X(1238) + 3f, Z(145) + 3f);
+            fog.worldSize = new Vector2(WorldMaxX + 1.5f, WorldMaxZ + 1.5f);
             fog.cellSize = 0.1f;
             fog.levelHeight = Level2;
             fog.floorCount = 2;
@@ -150,6 +159,7 @@ namespace Survival.EditorTools
             // One storey at a time: inside on the ground floor, the upper floor and roofs are hidden.
             var levels = house.gameObject.AddComponent<LevelVisibility>();
             levels.viewer = player.transform;
+            foreach (var lv in Object.FindObjectsByType<LevelVisibility>(FindObjectsSortMode.None)) lv.viewer = player.transform;
             levels.levelHeight = Level2;
             levels.groups = new[]
             {
@@ -172,7 +182,7 @@ namespace Survival.EditorTools
             Directory(Root + "/Scenes");
             EditorSceneManager.SaveScene(scene, ScenePath);
             AddToBuildSettings(ScenePath);
-            return $"Built {ScenePath}: {_walls.childCount} wall pieces ({_lipsTrimmed} lips trimmed), {_props.childCount} props, {_doorCount} doors, house {X(1238):F2} x {Z(145):F2} m";
+            return $"Built {ScenePath}: {_walls.childCount} wall pieces ({_lipsTrimmed} lips trimmed), {_props.childCount} props, {_doorCount} doors, house {X(1238):F2} x {Z(145):F2} m; {house2}";
         }
 
         // ---------------------------------------------------------------- layout (plan pixels)
@@ -181,8 +191,8 @@ namespace Survival.EditorTools
         {
             float pad = 1.5f;
             var g = Box("Ground", _floors, Vector3.zero, Vector3.one, _ground);
-            float gw = X(1238) + pad * 2, gd = Z(145) + pad * 2;
-            g.transform.position = new Vector3(X(1238) * 0.5f, -0.06f, Z(145) * 0.5f);
+            float gw = WorldMaxX + pad, gd = WorldMaxZ + pad;
+            g.transform.position = new Vector3((WorldMaxX - pad) * 0.5f, -0.06f, (WorldMaxZ - pad) * 0.5f);
             g.transform.localScale = new Vector3(gw, 0.1f, gd);
 
             FloorRect("Floor_Living", 100, 145, 675, 1195, _floor);       // kitchen, dining, great room
@@ -321,7 +331,7 @@ namespace Survival.EditorTools
 
         static void Loot(Transform root, float px, float py)
         {
-            var go = Box("LootCrate", root, new Vector3(X(px), 0.2f, Z(py)), new Vector3(0.45f, 0.4f, 0.35f), _loot);
+            var go = Box("LootCrate", root, new Vector3(X(px), _baseY + 0.2f, Z(py)), new Vector3(0.45f, 0.4f, 0.35f), _loot);
             go.layer = 2;
             var hide = go.AddComponent<FogHideable>();
             hide.mode = FogHideable.Mode.Static;
@@ -445,11 +455,11 @@ namespace Survival.EditorTools
             return root;
         }
 
-        static void Gable(Transform root, string name, Material m, float x0, float x1, float z0, float z1, float baseY, float ridge)
+        static void Gable(Transform root, string name, Material m, float x0, float x1, float z0, float z1, float baseY, float ridge, bool alongX = false)
         {
             var gable = new GameObject(name);
             gable.transform.SetParent(root, false);
-            var mesh = PrismMesh(x0, x1, z0, z1, baseY, ridge);
+            var mesh = PrismMesh(x0, x1, z0, z1, baseY, ridge, alongX);
             mesh.name = name;
             Directory(Root + "/Meshes");
             string mp = $"{Root}/Meshes/{name}.asset";
@@ -469,8 +479,17 @@ namespace Survival.EditorTools
         }
 
         /// <summary>Triangular prism (gable roof) with flat-shaded faces, ridge running along Z.</summary>
-        static Mesh PrismMesh(float x0, float x1, float z0, float z1, float baseY, float height)
+        static Mesh PrismMesh(float x0, float x1, float z0, float z1, float baseY, float height, bool alongX = false)
         {
+            if (alongX)
+            {
+                // Build with the ridge along Z in swapped axes, then swap X and Z back (mirroring flips winding).
+                var sw = PrismMesh(z0, z1, x0, x1, baseY, height);
+                var vs = sw.vertices; for (int i = 0; i < vs.Length; i++) vs[i] = new Vector3(vs[i].z, vs[i].y, vs[i].x);
+                var tr = sw.triangles; for (int i = 0; i < tr.Length; i += 3) (tr[i + 1], tr[i + 2]) = (tr[i + 2], tr[i + 1]);
+                sw.vertices = vs; sw.triangles = tr; sw.RecalculateNormals(); sw.RecalculateBounds();
+                return sw;
+            }
             float xm = (x0 + x1) * 0.5f, yt = baseY + height;
             Vector3 a0 = new(x0, baseY, z0), b0 = new(x1, baseY, z0), r0 = new(xm, yt, z0);
             Vector3 a1 = new(x0, baseY, z1), b1 = new(x1, baseY, z1), r1 = new(xm, yt, z1);
@@ -490,6 +509,150 @@ namespace Survival.EditorTools
 
         static Rect PlanRect(float x0, float y0, float x1, float y1)
             => Rect.MinMaxRect(X(x0), Z(y1), X(x1), Z(y0));
+
+        // ---------------------------------------------------------------- house 2
+
+        /// <summary>
+        /// Second house, two storeys, built from its floor plan (plan pixels, 2 cm each; both storeys use
+        /// the ground-floor plan's coordinates). Ground: bathroom, kitchen, open living and dining, stair,
+        /// office and bedroom. Upstairs: bathroom, three bedrooms, a lounge and a small sitting area.
+        /// </summary>
+        static string BuildHouse2()
+        {
+            UseMap(H2X, H2Z, H2Left, H2Bottom, H2S);
+            Transform keepFloors = _floors, keepWalls = _walls, keepProps = _props, keepDoors = _doors;
+            int doorsBefore = _doorCount;
+            var house = new GameObject("House2").transform;
+
+            // ---- ground floor
+            _floors = Child("Floors", house); _walls = Child("Walls", house); _props = Child("Props", house); _doors = Child("Doors", house);
+            FloorRect("Floor", 165, 105, 700, 405, _floor);
+            FloorRect("Floor_Bath", 165, 105, 255, 280, _tile);
+            FloorRect("FrontStep", 290, 70, 370, 105, _porch, -0.04f);
+            _baseY = 0f;
+            _windows.Clear();
+            _windows.Add((true, 105, 438, 505));
+            _windows.Add((true, 405, 197, 262)); _windows.Add((true, 405, 305, 370)); _windows.Add((true, 405, 415, 480));
+            _windows.Add((false, 700, 128, 195)); _windows.Add((false, 700, 287, 355));
+            HWall(105, 165, 700, ExtThick, (305, 352));                   // front door (north)
+            HWall(405, 165, 700, ExtThick);
+            VWall(165, 105, 405, ExtThick);
+            VWall(700, 105, 405, ExtThick);
+            VWall(255, 105, 280, IntThick, (112, 152));                   // bathroom door
+            HWall(280, 165, 255, IntThick);
+            VWall(565, 105, 405, IntThick, (112, 152), (222, 262));       // office, bedroom doors
+            HWall(215, 565, 700, IntThick);
+            _lipsTrimmed += TrimWallLips();
+            // Bathroom
+            Solid("Toilet", 175, 138, 205, 165, 0.45f, _tile);
+            Solid("Sink", 225, 180, 250, 210, 0.9f, _furniture);
+            Solid("Shower", 170, 222, 230, 275, 0.15f, _tile);
+            // Kitchen (counters along the west wall)
+            Solid("Counter_West", 170, 310, 195, 400, 0.9f, _furniture);
+            Solid("Counter_Sink", 200, 285, 250, 305, 0.9f, _furniture);
+            // Living / dining
+            Solid("TVConsole", 370, 115, 465, 135, 0.6f, _furniture);
+            Solid("Sofa", 365, 210, 475, 248, 0.8f, _soft);
+            Solid("Chaise", 435, 188, 475, 210, 0.8f, _soft);
+            Solid("Armchair", 262, 205, 298, 255, 0.8f, _soft);
+            Solid("Sideboard", 535, 165, 560, 215, 0.9f, _furniture);
+            Solid("DiningTable", 290, 318, 385, 362, 0.75f, _furniture);
+            // Office and bedroom
+            Solid("Desk_Office", 655, 120, 690, 185, 0.75f, _furniture);
+            Solid("Bed", 600, 320, 662, 395, 0.6f, _soft);
+            Solid("Armchair_Bed", 652, 232, 690, 280, 0.8f, _soft);
+
+            // Stair: bottom by the south wall, climbing north into the upstairs hall.
+            const float sx0 = 510, sx1 = 560, sBottom = 385, sTop = 225;
+            Stair(_floors, sx0, sx1, sBottom, sTop);
+
+            // ---- upper floor
+            var up = Child("Level2", house);
+            _floors = Child("Floors", up); _walls = Child("Walls", up); _props = Child("Props", up); _doors = Child("Doors", up);
+            Slab("Slab_West", 165, 105, sx0, 405);
+            Slab("Slab_North", sx0, 105, 700, sTop);
+            Slab("Slab_East", sx1, sTop, 700, 405);
+            _baseY = Level2;
+            _windows.Clear();
+            _windows.Add((true, 105, 300, 370)); _windows.Add((true, 105, 433, 500));
+            _windows.Add((true, 405, 195, 262)); _windows.Add((true, 405, 410, 478));
+            _windows.Add((false, 700, 130, 195)); _windows.Add((false, 700, 293, 360));
+            HWall(105, 165, 700, ExtThick);
+            HWall(405, 165, 700, ExtThick);
+            VWall(165, 105, 405, ExtThick);
+            VWall(700, 105, 405, ExtThick);
+            VWall(255, 105, 260, IntThick, (112, 152));                   // bathroom door
+            VWall(428, 105, 260, IntThick, (205, 250));                   // bedroom 1 -> hall
+            HWall(260, 165, 505, IntThick, (295, 335), (455, 498));       // lounge door, study door
+            VWall(335, 260, 405, IntThick);                               // lounge | study
+            VWall(505, 260, 405, IntThick);                               // study | stairwell
+            VWall(565, 105, 405, IntThick, (112, 152));                   // big bedroom door
+            _lipsTrimmed += TrimWallLips();
+            Solid("Toilet_Up", 175, 125, 205, 150, 0.45f, _tile);
+            Solid("Sink_Up", 225, 162, 250, 192, 0.9f, _furniture);
+            Solid("Shower_Up", 170, 200, 230, 255, 0.15f, _tile);
+            Solid("Bed_1", 330, 112, 395, 192, 0.6f, _soft);
+            Solid("Armchair_1", 398, 112, 424, 160, 0.8f, _soft);   // beside the bed, clear of the walk to the bathroom
+            Solid("Armchair_Hall", 433, 115, 470, 165, 0.8f, _soft);
+            Solid("Sofa_Lounge", 172, 282, 210, 380, 0.8f, _soft);
+            Solid("CoffeeTable", 236, 303, 266, 360, 0.45f, _furniture);
+            Solid("Shelf", 308, 322, 330, 398, 1.2f, _furniture);       // clear of the lounge door
+            Solid("DayBed", 345, 355, 425, 398, 0.5f, _soft);
+            Solid("Desk_Study", 462, 300, 498, 355, 0.75f, _furniture);
+            Solid("Desk_Big", 655, 125, 692, 192, 0.75f, _furniture);
+            Solid("Armchair_Big", 572, 225, 610, 275, 0.8f, _soft);
+            Solid("Bed_Big", 600, 318, 662, 398, 0.6f, _soft);
+            _baseY = 0f;
+
+            // ---- roof (shown from outside only)
+            var roof = Child("Roof", house);
+            var roofMat = Mat("Roof", Shader.Find("Survival/FogLit"), new Color(0.46f, 0.3f, 0.25f));
+            Gable(roof, "Roof_House2", roofMat, X(165) - 0.3f, X(700) + 0.3f, Z(405) - 0.3f, Z(105) + 0.3f, Level2 + WallHeight, 1.5f, alongX: true);
+
+            // ---- something to find: a patrolling dummy downstairs, loot upstairs
+            var actors = Child("TestActors", house);
+            Dummy(actors, "Dummy_House2", (300, 280), (480, 280), (480, 160));
+            _baseY = Level2; Loot(actors, 470, 380); _baseY = 0f;
+
+            var levels = house.gameObject.AddComponent<LevelVisibility>();
+            levels.levelHeight = Level2;
+            levels.groups = new[]
+            {
+                new LevelVisibility.Group { root = up, level = 1 },
+                new LevelVisibility.Group { root = roof, level = 2 },
+            };
+            levels.footprint = new[] { PlanRect(165, 105, 700, 405) };
+
+            string info = $"house 2 {X(700) - X(165):F1} x {Z(105) - Z(405):F1} m, {_doorCount - doorsBefore} doors";
+            _floors = keepFloors; _walls = keepWalls; _props = keepProps; _doors = keepDoors;
+            UseHouse1Map();
+            return info;
+        }
+
+        /// <summary>Stair from plan row pyBottom (floor) to pyTop (upper floor): visible steps over a ramp collider.</summary>
+        static void Stair(Transform parent, float px0, float px1, float pyBottom, float pyTop)
+        {
+            const int steps = 13;
+            float zb = Z(pyBottom), zt = Z(pyTop), run = Mathf.Abs(zt - zb), rise = Level2, dir = Mathf.Sign(zt - zb);
+            float xa = X(px0), xb = X(px1), w = xb - xa;
+            var stair = Child("Stair", parent);
+            for (int i = 0; i < steps; i++)
+            {
+                float top = rise * (i + 1) / steps;
+                float z0 = zb + dir * run * i / steps, z1 = zb + dir * run * (i + 1) / steps;
+                var st = Box($"Step_{i + 1:00}", stair, new Vector3((xa + xb) * 0.5f, top * 0.5f, (z0 + z1) * 0.5f),
+                    new Vector3(w, top, Mathf.Abs(z1 - z0)), i % 2 == 0 ? _furniture : _floor);
+                Object.DestroyImmediate(st.GetComponent<Collider>());
+                st.isStatic = true;
+            }
+            float len = Mathf.Sqrt(run * run + rise * rise), ang = Mathf.Atan2(rise, run) * Mathf.Rad2Deg;
+            var ramp = new GameObject("StairRamp");
+            ramp.transform.SetParent(stair, false);
+            ramp.transform.position = new Vector3((xa + xb) * 0.5f, rise * 0.5f - 0.05f, (zb + zt) * 0.5f);
+            ramp.transform.rotation = Quaternion.Euler(-ang * dir, 0f, 0f);
+            ramp.AddComponent<BoxCollider>().size = new Vector3(w, 0.1f, len);
+            ramp.isStatic = true;
+        }
 
         // ---------------------------------------------------------------- helpers
 
