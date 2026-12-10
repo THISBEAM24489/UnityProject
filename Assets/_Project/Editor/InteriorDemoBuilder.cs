@@ -164,8 +164,11 @@ namespace Survival.EditorTools
             follow.Snap();
             camGo.AddComponent<OccluderFader>().target = player.transform;
             var camData = camGo.AddComponent<UniversalAdditionalCameraData>();
-            camData.renderPostProcessing = false;   // no colour grading
+            camData.renderPostProcessing = true;
             camData.renderShadows = true;
+            var grade = new GameObject("NightGrade").AddComponent<Volume>();
+            grade.isGlobal = true;
+            grade.sharedProfile = NightGradeProfile();
             controller.cameraTransform = camGo.transform;
 
             // Fog of war
@@ -895,6 +898,35 @@ namespace Survival.EditorTools
             m.SetColor("_BaseColor", c);
             EditorUtility.SetDirty(m);
             return m;
+        }
+
+        /// <summary>
+        /// Cold night colour grade: ACES, desaturated, cool white balance, bloom for the flashlight
+        /// hotspot and a light film grain. Saved as an asset so it can be tweaked in the Inspector.
+        /// </summary>
+        static VolumeProfile NightGradeProfile()
+        {
+            string path = Root + "/Settings/NightGrade.asset";
+            Directory(Root + "/Settings");
+            AssetDatabase.DeleteAsset(path);
+            var profile = ScriptableObject.CreateInstance<VolumeProfile>();
+            AssetDatabase.CreateAsset(profile, path);
+            T Add<T>() where T : VolumeComponent { var c = profile.Add<T>(true); c.name = typeof(T).Name; AssetDatabase.AddObjectToAsset(c, profile); return c; }
+            Add<Tonemapping>().mode.Override(TonemappingMode.ACES);
+            var adj = Add<ColorAdjustments>();
+            adj.saturation.Override(-50f);
+            adj.postExposure.Override(0.3f);
+            Add<WhiteBalance>().temperature.Override(-25f);
+            var bloom = Add<Bloom>();
+            bloom.threshold.Override(0.9f);
+            bloom.intensity.Override(0.8f);
+            bloom.scatter.Override(0.65f);
+            var grain = Add<FilmGrain>();
+            grain.type.Override(FilmGrainLookup.Thin1);
+            grain.intensity.Override(0.2f);
+            EditorUtility.SetDirty(profile);
+            AssetDatabase.SaveAssets();
+            return profile;
         }
 
         static Material GlassMat(Shader shader)
