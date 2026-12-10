@@ -79,8 +79,8 @@ Shader "Survival/FogLit"
             float4 _FogUnseen;   // rgb = never-seen tint, a = never-seen brightness
 
             // 0..1 how much of this point is in sight right now (peripheral gives _FogCone2.y).
-            // marginScale: 1 = use the wall margin (surfaces facing the eye, floors), 0 = no margin.
-            float SightAt(float3 positionWS, float marginScale)
+            // margin: how far (m) past the ray hit distance a surface still counts as in sight.
+            float SightAt(float3 positionWS, float margin)
             {
                 float2 d = positionWS.xz - _FogEye.xz;
                 float dist = length(d);
@@ -95,7 +95,7 @@ Shader "Survival/FogLit"
                 float r1 = r0 + 1 >= n ? 0 : r0 + 1;
                 float hit = lerp(LOAD_TEXTURE2D(_FogRays, int2(r0, 0)).r, LOAD_TEXTURE2D(_FogRays, int2(r1, 0)).r, t);
                 float aaDist = max(fwidth(dist), 0.01);
-                float los = saturate((hit + _FogEdge.y * marginScale - dist) / aaDist + 0.5);
+                float los = saturate((hit + margin - dist) / aaDist + 0.5);
 
                 // Cone shape, with a thin anti-aliased edge (flashlight look).
                 float off = abs(atan2(sin(a - _FogEye.w), cos(a - _FogEye.w)));
@@ -144,17 +144,20 @@ Shader "Survival/FogLit"
                     float exW = max(fwidth(ex), 0.04);
                     float explored = smoothstep(0.5 - exW, 0.5 + exW, ex);
 
-                    // The wall margin (which lets the face a ray hit light up) only applies to surfaces
-                    // facing the eye; otherwise the far side of a wall you stand next to would light up.
-                    // Faces nearer than the hit (furniture, the player) stay lit either way.
+                    // How far past the ray hit a surface may be and still count as in sight:
+                    // - wall faces: only enough to cover ray spacing (about 1 cm per metre), and only when
+                    //   the face points toward the eye. A larger margin made jambs, wall ends and the far
+                    //   side of thin walls glow behind closed doors and corners, worst when standing close.
+                    // - raised tops (walls, tall props): the full wall margin, so a top is lit across the
+                    //   wall's thickness.
+                    // - ground: none, so the ground just outside a wall stays dark.
                     float2 toEye = normalize(_FogEye.xz - i.positionWS.xz + 1e-5);
                     float sideLen = length(n.xz);
-                    // Flat surfaces get the margin only when raised (wall and prop tops), so ground just
-                    // outside a wall does not light up.
-                    float facingEye = sideLen > 0.3 ? dot(n.xz / sideLen, toEye) : step(0.5, i.positionWS.y);
-                    // Faces seen side-on (door jambs, wall ends) get almost no margin, so the outer half of
-                    // a jamb or wall end does not glow on the far side of a closed door or corner.
-                    half sight = SightAt(i.positionWS, max(smoothstep(0.5, 0.9, facingEye), 0.1 * step(0.0, facingEye)));
+                    float eyeDist = length(_FogEye.xz - i.positionWS.xz);
+                    float margin = sideLen > 0.3
+                        ? step(0.0, dot(n.xz / sideLen, toEye)) * min(_FogEdge.y, 0.02 + eyeDist * 0.012)
+                        : step(0.5, i.positionWS.y) * _FogEdge.y;
+                    half sight = SightAt(i.positionWS, margin);
                     half f = max(sight, explored * _FogExplored);
 
                     // Never-seen and remembered areas share one look (grey, walls darker than floors);
