@@ -3,8 +3,7 @@ using UnityEngine;
 namespace Survival.CameraRig
 {
     /// <summary>
-    /// Fixed-angle isometric follow camera. Also feeds the wall cut-away shader so walls
-    /// between the camera and the player are trimmed down and the player stays visible.
+    /// Fixed-angle isometric follow camera. Walls that hide the player are faded by OccluderFader.
     /// </summary>
     [RequireComponent(typeof(Camera))]
     public class IsoCameraFollow : MonoBehaviour
@@ -17,15 +16,6 @@ namespace Survival.CameraRig
         public float smoothTime = 0.12f;
         public Vector3 targetOffset = new Vector3(0f, 1f, 0f);
 
-        [Header("Wall cut-away")]
-        public bool cutAway = true;
-        public float cutRadius = 2.6f;
-        public float cutHeight = 0.9f;
-
-        static readonly int CutEnabledId = Shader.PropertyToID("_CutEnabled");
-        static readonly int CutCenterId = Shader.PropertyToID("_CutCenter");
-        static readonly int CutParamsId = Shader.PropertyToID("_CutParams");
-
         Camera _cam;
         Vector3 _vel;
 
@@ -37,8 +27,6 @@ namespace Survival.CameraRig
         }
 
         void Start() => Snap();
-
-        void OnDisable() => Shader.SetGlobalFloat(CutEnabledId, 0f);
 
         Quaternion Rotation => Quaternion.Euler(pitch, yaw, 0f);
 
@@ -56,11 +44,6 @@ namespace Survival.CameraRig
             _cam.orthographicSize = orthographicSize;
             transform.rotation = Rotation;
             transform.position = Vector3.SmoothDamp(transform.position, Desired, ref _vel, smoothTime);
-
-            Vector3 f = Vector3.ProjectOnPlane(transform.forward, Vector3.up).normalized;
-            Shader.SetGlobalFloat(CutEnabledId, cutAway ? 1f : 0f);
-            Shader.SetGlobalVector(CutCenterId, target.position);
-            Shader.SetGlobalVector(CutParamsId, new Vector4(f.x, f.z, cutRadius, cutHeight));
         }
     }
 }

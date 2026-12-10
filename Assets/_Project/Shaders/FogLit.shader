@@ -2,14 +2,15 @@
 // - Simple half-lambert main light + flat ambient (no baking needed).
 // - Fog of war: samples the global _FogTex written by Survival.Fog.FogOfWar using world XZ.
 //   0 = never seen (near black), _FogExplored = remembered (dim, desaturated), 1 = in sight.
-// - Wall cut-away: geometry above _CutParams.w near the player, on the camera side, is clipped
-//   so tall walls never hide the player (driven by Survival.CameraRig.IsoCameraFollow).
+// - Occluder fade: walls that hide the player (found by Survival.CameraRig.OccluderFader) get a
+//   dithered see-through fade near the player. Visual only: colliders are untouched.
 Shader "Survival/FogLit"
 {
     Properties
     {
         _BaseColor ("Color", Color) = (0.75, 0.75, 0.75, 1)
-        [Toggle] _NoCut ("Ignore cut-away", Float) = 0
+        [Toggle] _NoCut ("Never fade", Float) = 0
+        [HideInInspector] _Fade ("Occluder fade", Range(0, 1)) = 0
     }
 
     SubShader
@@ -22,22 +23,31 @@ Shader "Survival/FogLit"
         CBUFFER_START(UnityPerMaterial)
             half4 _BaseColor;
             float _NoCut;
+            float _Fade;         // 0..1, set per renderer by OccluderFader when it hides the player
         CBUFFER_END
 
         float _CutEnabled;
         float4 _CutCenter;   // xyz = player position
-        float4 _CutParams;   // xy = camera forward (XZ, normalized), z = radius, w = height
+        float4 _CutParams;   // xy = camera forward (XZ, normalized), z = fade radius, w = keep height
 
-        void ApplyCutAway(float3 positionWS)
+        // Soft see-through for occluders: a screen-space dither removes a growing share of pixels
+        // near the player, so the wall reads as a ghost instead of being cut with a hard edge.
+        void ApplyOccluderFade(float3 positionWS, float4 positionCS)
         {
-            if (_CutEnabled > 0.5 && _NoCut < 0.5 && positionWS.y > _CutCenter.y + _CutParams.w)
-            {
-                float2 d = positionWS.xz - _CutCenter.xz;
-                float along = dot(d, _CutParams.xy);           // < 0 means between camera and player
-                float2 side = d - along * _CutParams.xy;
-                if (along < 0.4 && along > -_CutParams.z * 2.0 && length(side) < _CutParams.z)
-                    clip(-1);
-            }
+            if (_CutEnabled < 0.5 || _NoCut > 0.5 || _Fade <= 0.001) return;
+
+            float2 d = positionWS.xz - _CutCenter.xz;
+            float along = dot(d, _CutParams.xy);              // < 0 = camera side of the player
+            float side = length(d - along * _CutParams.xy);
+            float heightMask = smoothstep(_CutCenter.y + _CutParams.w, _CutCenter.y + _CutParams.w + 0.4, positionWS.y);
+            float radialMask = 1.0 - smoothstep(_CutParams.z * 0.6, _CutParams.z, side);
+            float frontMask = 1.0 - smoothstep(0.2, 0.8, along);
+            float amount = _Fade * heightMask * radialMask * frontMask;
+
+            const float bayer[16] = { 0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5 };
+            uint2 px = uint2(positionCS.xy) % 4;
+            float threshold = (bayer[px.y * 4 + px.x] + 0.5) / 16.0;
+            clip(threshold - amount);
         }
         ENDHLSL
 
@@ -77,7 +87,7 @@ Shader "Survival/FogLit"
 
             half4 frag(Varyings i) : SV_Target
             {
-                ApplyCutAway(i.positionWS);
+                ApplyOccluderFade(i.positionWS, i.positionCS);
 
                 float3 n = normalize(i.normalWS);
                 Light light = GetMainLight();
@@ -126,7 +136,7 @@ Shader "Survival/FogLit"
                 o.positionWS = p.positionWS;
                 return o;
             }
-            half frag(Varyings i) : SV_Target { ApplyCutAway(i.positionWS); return 0; }
+            half frag(Varyings i) : SV_Target { ApplyOccluderFade(i.positionWS, i.positionCS); return 0; }
             ENDHLSL
         }
 
@@ -152,7 +162,7 @@ Shader "Survival/FogLit"
             }
             half4 frag(Varyings i) : SV_Target
             {
-                ApplyCutAway(i.positionWS);
+                ApplyOccluderFade(i.positionWS, i.positionCS);
                 return half4(normalize(i.normalWS), 0);
             }
             ENDHLSL

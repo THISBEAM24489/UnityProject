@@ -107,6 +107,7 @@ namespace Survival.EditorTools
             var follow = camGo.AddComponent<IsoCameraFollow>();
             follow.target = player.transform;
             follow.Snap();
+            camGo.AddComponent<OccluderFader>().target = player.transform;
             controller.cameraTransform = camGo.transform;
 
             // Fog of war

@@ -25,6 +25,7 @@ Material:
     m_TexEnvs: []
     m_Ints: []
     m_Floats:
+    - _Fade: 0
     - _NoCut: 0
     m_Colors:
     - _BaseColor: {r: 0.55, g: 0.44, b: 0.34, a: 1}

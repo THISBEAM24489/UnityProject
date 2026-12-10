@@ -1,0 +1,104 @@
+using System.Collections.Generic;
+using UnityEngine;
+
+namespace Survival.CameraRig
+{
+    /// <summary>
+    /// Fades walls and tall props that actually hide the target from the camera.
+    /// Each frame a few sphere casts run from the target's body back along the camera's view
+    /// direction (orthographic, so view rays are parallel). Renderers whose colliders are hit get a
+    /// smooth see-through fade near the target; everything else stays solid.
+    /// Visual only: colliders, movement and fog-of-war line of sight are unchanged.
+    /// </summary>
+    [RequireComponent(typeof(Camera))]
+    public class OccluderFader : MonoBehaviour
+    {
+        public Transform target;
+        [Tooltip("Heights above the target's feet that are tested for being hidden.")]
+        public float[] probeHeights = { 0.4f, 1.0f, 1.7f };
+        public float probeRadius = 0.35f;
+        public float castDistance = 40f;
+        public LayerMask occluderLayers = ~(1 << 2);
+
+        [Header("Fade look")]
+        [Tooltip("Radius around the target (across the view) where a hiding wall becomes see-through.")]
+        public float fadeRadius = 2.2f;
+        [Tooltip("Wall parts lower than this above the target's feet always stay solid.")]
+        public float keepHeight = 0.9f;
+        [Range(0f, 1f)] public float maxFade = 0.85f;
+        public float fadeSpeed = 6f;
+
+        static readonly int FadeId = Shader.PropertyToID("_Fade");
+        static readonly int CutEnabledId = Shader.PropertyToID("_CutEnabled");
+        static readonly int CutCenterId = Shader.PropertyToID("_CutCenter");
+        static readonly int CutParamsId = Shader.PropertyToID("_CutParams");
+
+        readonly Dictionary<Renderer, float> _fades = new();
+        readonly HashSet<Renderer> _hitThisFrame = new();
+        readonly List<Renderer> _done = new();
+        readonly RaycastHit[] _hits = new RaycastHit[32];
+        MaterialPropertyBlock _mpb;
+
+        void Awake() => _mpb = new MaterialPropertyBlock();
+
+        void OnDisable()
+        {
+            Shader.SetGlobalFloat(CutEnabledId, 0f);
+            foreach (var r in _fades.Keys) if (r) r.SetPropertyBlock(null);
+            _fades.Clear();
+        }
+
+        void LateUpdate()
+        {
+            if (!target) return;
+
+            Vector3 back = -transform.forward;
+            Vector3 f = Vector3.ProjectOnPlane(transform.forward, Vector3.up).normalized;
+            Shader.SetGlobalFloat(CutEnabledId, 1f);
+            Shader.SetGlobalVector(CutCenterId, target.position);
+            Shader.SetGlobalVector(CutParamsId, new Vector4(f.x, f.z, fadeRadius, keepHeight));
+
+            _hitThisFrame.Clear();
+            foreach (float h in probeHeights)
+            {
+                Vector3 origin = target.position + Vector3.up * h;
+                int n = Physics.SphereCastNonAlloc(origin, probeRadius, back, _hits, castDistance,
+                    occluderLayers, QueryTriggerInteraction.Ignore);
+                for (int i = 0; i < n; i++)
+                {
+                    var hit = _hits[i];
+                    if (hit.distance <= 0f) continue; // overlapping at start: touching, not hiding
+                    if (hit.collider.transform.IsChildOf(target)) continue;
+                    if (hit.point.y < target.position.y + keepHeight && hit.collider.bounds.max.y < target.position.y + keepHeight)
+                        continue; // low prop, never hides the body
+                    var r = hit.collider.GetComponent<Renderer>();
+                    if (r) _hitThisFrame.Add(r);
+                }
+            }
+
+            foreach (var r in _hitThisFrame)
+                if (!_fades.ContainsKey(r)) _fades[r] = 0f;
+
+            float step = fadeSpeed * Time.deltaTime;
+            _done.Clear();
+            var keys = new List<Renderer>(_fades.Keys);
+            foreach (var r in keys)
+            {
+                if (!r) { _done.Add(r); continue; }
+                float targetFade = _hitThisFrame.Contains(r) ? maxFade : 0f;
+                float v = Mathf.MoveTowards(_fades[r], targetFade, step);
+                _fades[r] = v;
+                if (v <= 0f && targetFade <= 0f)
+                {
+                    r.SetPropertyBlock(null);
+                    _done.Add(r);
+                    continue;
+                }
+                r.GetPropertyBlock(_mpb);
+                _mpb.SetFloat(FadeId, v);
+                r.SetPropertyBlock(_mpb);
+            }
+            foreach (var r in _done) _fades.Remove(r);
+        }
+    }
+}
