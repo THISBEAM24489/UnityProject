@@ -145,8 +145,8 @@ Shader "Survival/FogLit"
                     float explored = smoothstep(0.5 - exW, 0.5 + exW, ex);
 
                     // How far past the ray hit a surface may be and still count as in sight:
-                    // - wall faces: only enough to cover ray spacing (about 1 cm per metre), and only when
-                    //   the face points toward the eye. A larger margin made jambs, wall ends and the far
+                    // - wall faces: a face the rays hit sits right at the hit distance, so only 1.5 cm plus
+                    //   one pixel of slack, and only when the face points toward the eye. A larger margin made jambs, wall ends and the far
                     //   side of thin walls glow behind closed doors and corners, worst when standing close.
                     // - raised tops (walls, tall props): the full wall margin, so a top is lit across the
                     //   wall's thickness.
@@ -155,7 +155,7 @@ Shader "Survival/FogLit"
                     float sideLen = length(n.xz);
                     float eyeDist = length(_FogEye.xz - i.positionWS.xz);
                     float margin = sideLen > 0.3
-                        ? step(0.0, dot(n.xz / sideLen, toEye)) * min(_FogEdge.y, 0.02 + eyeDist * 0.012)
+                        ? step(0.0, dot(n.xz / sideLen, toEye)) * (0.015 + fwidth(eyeDist))
                         : step(0.5, i.positionWS.y) * _FogEdge.y;
                     half sight = SightAt(i.positionWS, margin);
                     half f = max(sight, explored * _FogExplored);
