@@ -13,8 +13,8 @@ namespace Survival.Player
     public class Flashlight : MonoBehaviour
     {
         public bool startOn = true;
-        [Tooltip("Smallest gap kept between the light and any wall (must stay above the light's shadow near plane).")]
-        public float wallClearance = 0.15f;
+        [Tooltip("Smallest gap kept between the light and any wall. Realtime shadows from a light this close to a wall are unreliable, so closer than about 0.3 m lets light bleed into the next room.")]
+        public float wallClearance = 0.32f;
 
         Light _light;
         InputAction _toggle;
@@ -37,8 +37,9 @@ namespace Survival.Player
         void LateUpdate()
         {
             if (!_carrier) return;
-            // From the chest, straight up from the player's feet, towards where the hand holds the light.
-            Vector3 chest = _carrier.position + Vector3.up * _holdLocal.y;
+            // From a point a little behind the chest towards where the hand holds the light.
+            Vector3 fwd = _carrier.forward; fwd.y = 0f; fwd.Normalize();
+            Vector3 chest = _carrier.position + Vector3.up * _holdLocal.y - fwd * 0.2f;
             Vector3 hold = _carrier.TransformPoint(_holdLocal);
             Vector3 d = hold - chest; float dist = d.magnitude;
             float reach = dist;
@@ -46,7 +47,7 @@ namespace Survival.Player
             {
                 int n = Physics.SphereCastNonAlloc(chest, wallClearance, d / dist, Hits, dist, ~0, QueryTriggerInteraction.Ignore);
                 for (int i = 0; i < n; i++)
-                    if (Hits[i].collider.transform.root != _carrier.root && Hits[i].distance < reach) reach = Hits[i].distance;
+                    if (Hits[i].distance > 0f && Hits[i].collider.transform.root != _carrier.root && Hits[i].distance < reach) reach = Hits[i].distance;
             }
             transform.position = chest + (dist > 0.001f ? d / dist * reach : Vector3.zero);
         }

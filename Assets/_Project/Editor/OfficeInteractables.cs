@@ -86,7 +86,7 @@ namespace Survival.EditorTools
             fl.type = LightType.Spot; fl.lightmapBakeType = LightmapBakeType.Realtime;
             fl.useColorTemperature = true; fl.colorTemperature = 6500f; fl.color = Color.white;
             fl.intensity = 90f; fl.range = 14f; fl.spotAngle = 60f; fl.innerSpotAngle = 26f;
-            fl.shadows = LightShadows.Soft; fl.shadowStrength = 0.9f;
+            fl.shadows = LightShadows.Soft; fl.shadowStrength = 1f;   // anything under 1 lets that share of the light through walls
             // Small near plane and biases: the light often sits right next to a thin wall, and larger values let it leak through.
             fl.shadowNearPlane = 0.05f; fl.shadowBias = 0.02f; fl.shadowNormalBias = 0.05f;
             var ld = fl.gameObject.AddComponent<UniversalAdditionalLightData>();
@@ -115,8 +115,37 @@ namespace Survival.EditorTools
                 interactor.prompt = pt;
             }
 
+            int blockers = AddDoorShadowBlockers();
             EditorSceneManager.MarkSceneDirty(scene); EditorSceneManager.SaveScene(scene);
-            return $"doors {doors} of {leaves.Count} leaves; flashlight added";
+            return $"doors {doors} of {leaves.Count} leaves, {blockers} door shadow blockers; flashlight added";
+        }
+
+        /// <summary>
+        /// Synty door leaves are a little smaller than their frames, so a light right outside shines through the
+        /// gap. Each solid door gets an invisible, shadow-only slab a bit larger than the leaf that swings with it.
+        /// </summary>
+        public static int AddDoorShadowBlockers()
+        {
+            int n = 0;
+            foreach (var door in Object.FindObjectsByType<Door>(FindObjectsInactive.Include, FindObjectsSortMode.None))
+            {
+                var leaf = door.GetComponentsInChildren<MeshFilter>(true).FirstOrDefault(m => m.name.StartsWith("SM_Bld_Door_0"));
+                if (!leaf || !leaf.sharedMesh) continue;
+                var old = leaf.transform.Find("ShadowBlocker"); if (old) Object.DestroyImmediate(old.gameObject);
+                var b = leaf.sharedMesh.bounds;
+                var go = GameObject.CreatePrimitive(PrimitiveType.Cube);
+                Object.DestroyImmediate(go.GetComponent<Collider>());
+                go.name = "ShadowBlocker";
+                go.transform.SetParent(leaf.transform, false);
+                go.transform.localPosition = b.center;
+                go.transform.localScale = new Vector3(b.size.x + 0.16f, b.size.y + 0.1f, Mathf.Max(0.04f, b.size.z * 0.5f));
+                GameObjectUtility.SetStaticEditorFlags(go, 0);
+                var r = go.GetComponent<MeshRenderer>();
+                r.shadowCastingMode = ShadowCastingMode.ShadowsOnly; r.receiveShadows = false;
+                r.lightProbeUsage = LightProbeUsage.Off; r.reflectionProbeUsage = ReflectionProbeUsage.Off;
+                n++;
+            }
+            return n;
         }
     }
 }
