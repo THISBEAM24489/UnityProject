@@ -54,23 +54,45 @@ Shader "Hidden/Survival/FogScreen"
                 return a * 0.65 + b * 0.35;
             }
 
+            // Flat line of sight as in FogCommon's FogLos2D, with two limits for the screen pass:
+            // - a wall seen from this side is lit as a block only through its own thickness (maxBlock m past
+            //   where the sight line hits it), so props stuck to its far side (balloons, bunting) stay hidden;
+            // - a vertical face turned away from the eye is never lit that way, so the far face of the wall
+            //   next to you stays dark like the room behind it.
+            float LosScreen(float2 xz, float2 d, float dist, float a, float aaDist, bool solidOk)
+            {
+                const float maxBlock = 0.45;
+                float hit = FogWallHit(a);
+                float ground = saturate((hit + 0.02 - dist) / aaDist + 0.5);
+                if (!solidOk || ground >= 1.0 || dist - hit > maxBlock) return ground;
+                if (FogFoot(xz) < 0.4) return ground;
+                float2 dir = d / max(dist, 1e-4);
+                [unroll] for (int k = 1; k <= 5; k++)
+                {
+                    float s = hit + (dist - hit) * (k / 6.0);
+                    if (FogFoot(_FogEye.xz + dir * s) < 0.4) return ground;
+                }
+                return 1.0;
+            }
+
             // Line of sight with a soft penumbra at the sides of wall shadows (as in FogLit's tactical map).
-            float FogVisSoft(float2 xz, float aaDist, float aaAng)
+            float FogVisSoft(float2 xz, float aaDist, float aaAng, bool solidOk, out float losOut)
             {
                 float2 d = xz - _FogEye.xz;
                 float dist = length(d);
                 float a = atan2(d.y, d.x);
                 float off = abs(atan2(sin(a - _FogEye.w), cos(a - _FogEye.w)));
-                float los = FogLos2D(xz, d, dist, a, aaDist);
+                float los = LosScreen(xz, d, dist, a, aaDist, solidOk);
                 if (_FogOutline.a > 0.001 && dist > 0.3)
                 {
                     float da = min(_FogOutline.a * 0.5 / dist, 0.25);
                     float2 dl = float2(cos(a - da), sin(a - da)) * dist, dr = float2(cos(a + da), sin(a + da)) * dist;
-                    float l = FogLos2D(_FogEye.xz + dl, dl, dist, a - da, aaDist);
-                    float r = FogLos2D(_FogEye.xz + dr, dr, dist, a + da, aaDist);
+                    float l = LosScreen(_FogEye.xz + dl, dl, dist, a - da, aaDist, solidOk);
+                    float r = LosScreen(_FogEye.xz + dr, dr, dist, a + da, aaDist, solidOk);
                     los = los * 0.5 + (l + r) * 0.25;
                     los = los * los * (3.0 - 2.0 * los);
                 }
+                losOut = los;
                 return los * FogShape(dist, off, aaDist, aaAng + _FogCone2.z);
             }
 
@@ -99,7 +121,11 @@ Shader "Hidden/Survival/FogScreen"
                 float off0 = abs(atan2(sin(atan2(dd.y, dd.x) - _FogEye.w), cos(atan2(dd.y, dd.x) - _FogEye.w)));
                 float aaD = clamp(fwidth(dist0), 0.005, 0.08);   // capped: depth edges make the derivative jump
                 float aaA = clamp(fwidth(off0), 1e-4, 0.05);
-                half sight = sky ? 0 : FogVisSoft(xz, aaD, aaA);
+                // Tops and faces turned toward the eye may be lit across a wall's thickness; far faces may not.
+                float2 toEye = _FogEye.xz - xz;
+                bool solidOk = n.y > 0.7 || dot(n.xz, toEye) > 0.0;
+                float los = 0;
+                half sight = sky ? 0 : FogVisSoft(xz, aaD, aaA, solidOk, los);
 
                 // Remembered, from the smooth memory texture; newly seen ground fades in, ground leaving sight fades out.
                 float2 muv = (xz - _FogMemParams.xy) * _FogMemParams.zw;
@@ -107,7 +133,10 @@ Shader "Hidden/Survival/FogScreen"
                 if (sky || any(muv < 0.0) || any(muv > 1.0)) mem = 0;
                 half explored = smoothstep(0.35, 0.65, mem.r) * saturate(mem.g);
                 half reveal = mem.a * mem.a * (3.0 - 2.0 * mem.a);
-                sight = max(min(sight, reveal), mem.b * mem.b * (3.0 - 2.0 * mem.b));
+                // The fade-out after leaving sight comes from the memory texture, which lights whole wall
+                // outlines; it only applies where the line of sight is open, so far wall faces and props
+                // behind a wall never borrow it (turning still fades smoothly).
+                sight = max(min(sight, reveal), min(mem.b * mem.b * (3.0 - 2.0 * mem.b), los));
                 half peri = max(_FogCone2.y, 0.05);
                 sight = saturate(sight / peri) * lerp(0.9, 1.0, saturate((sight - peri) / max(1.0 - peri, 1e-3)));
 
