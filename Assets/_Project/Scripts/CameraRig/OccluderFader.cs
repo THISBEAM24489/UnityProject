@@ -44,12 +44,56 @@ namespace Survival.CameraRig
         readonly Dictionary<Material, Material> _seeThrough = new();
         readonly Dictionary<Renderer, Material[]> _original = new();
         static readonly int SeeThroughId = Shader.PropertyToID("_SeeThrough");
+        static readonly int SurfaceId = Shader.PropertyToID("_Surface");
+        static readonly int BaseColorId = Shader.PropertyToID("_BaseColor");
+
+        /// <summary>Sets the fade on a renderer: _Fade for FogLit, _BaseColor alpha for the transparent Synty copies.</summary>
+        void SetFade(Renderer r, float v)
+        {
+            var mats = r.sharedMaterials;
+            for (int i = 0; i < mats.Length; i++)
+            {
+                var m = mats[i];
+                if (!m) continue;
+                r.GetPropertyBlock(_mpb, i);
+                if (m.HasProperty(FadeId)) _mpb.SetFloat(FadeId, v);
+                else if (m.HasProperty(BaseColorId)) { var col = m.GetColor(BaseColorId); col.a *= 1f - v; _mpb.SetColor(BaseColorId, col); }
+                r.SetPropertyBlock(_mpb, i);
+            }
+        }
+
+        static void ClearFade(Renderer r)
+        {
+            var n = r.sharedMaterials.Length;
+            for (int i = 0; i < n; i++) r.SetPropertyBlock(null, i);
+        }
 
         // Transparent copy of a FogLit material: same look, alpha blended, no depth write.
         Material SeeThroughOf(Material m)
         {
-            if (!m || !m.HasProperty(SeeThroughId)) return m;
+            if (!m) return m;
             if (_seeThrough.TryGetValue(m, out var c)) return c;
+            if (!m.HasProperty(SeeThroughId))
+            {
+                // Shader Graph / URP Lit materials (Synty): a transparent copy, faded through _BaseColor's alpha.
+                if (!m.HasProperty(SurfaceId) || !m.HasProperty(BaseColorId)) return m;
+                c = new Material(m) { name = m.name + " (see-through)", renderQueue = 3000 };
+                c.SetFloat(SurfaceId, 1f);
+                c.SetFloat("_Blend", 0f);
+                c.SetFloat("_SrcBlend", (float)UnityEngine.Rendering.BlendMode.SrcAlpha);
+                c.SetFloat("_DstBlend", (float)UnityEngine.Rendering.BlendMode.OneMinusSrcAlpha);
+                c.SetFloat("_SrcBlendAlpha", (float)UnityEngine.Rendering.BlendMode.One);
+                c.SetFloat("_DstBlendAlpha", (float)UnityEngine.Rendering.BlendMode.OneMinusSrcAlpha);
+                c.SetFloat("_ZWrite", 0f);
+                c.SetFloat("_AlphaClip", 0f);
+                c.DisableKeyword("_ALPHATEST_ON");
+                c.EnableKeyword("_SURFACE_TYPE_TRANSPARENT");
+                c.SetOverrideTag("RenderType", "Transparent");
+                c.SetShaderPassEnabled("DepthOnly", false);
+                c.SetShaderPassEnabled("ShadowCaster", true);
+                _seeThrough[m] = c;
+                return c;
+            }
             c = new Material(m) { name = m.name + " (see-through)", renderQueue = 3000 };
             c.SetFloat("_SrcBlend", (float)UnityEngine.Rendering.BlendMode.SrcAlpha);
             c.SetFloat("_DstBlend", (float)UnityEngine.Rendering.BlendMode.OneMinusSrcAlpha);
@@ -75,6 +119,8 @@ namespace Survival.CameraRig
             _original.Remove(r);
         }
 
+        static bool IsFogLit(Renderer r) { var m = r.sharedMaterial; return m && m.HasProperty(FadeId); }
+
         void OnDestroy() { foreach (var c in _seeThrough.Values) if (c) Destroy(c); }
 
         void Awake() => _mpb = new MaterialPropertyBlock();
@@ -82,8 +128,9 @@ namespace Survival.CameraRig
         void OnDisable()
         {
             Shader.SetGlobalFloat(CutEnabledId, 0f);
-            foreach (var r in _fades.Keys) if (r) { r.GetPropertyBlock(_mpb); _mpb.SetFloat(FadeId, 0f); r.SetPropertyBlock(_mpb); }
             foreach (var r in new List<Renderer>(_original.Keys)) Restore(r);
+            foreach (var r in _fades.Keys)
+                if (r) { if (IsFogLit(r)) { r.GetPropertyBlock(_mpb); _mpb.SetFloat(FadeId, 0f); r.SetPropertyBlock(_mpb); } else ClearFade(r); }
             _fades.Clear();
         }
 
@@ -134,16 +181,14 @@ namespace Survival.CameraRig
                 _fades[r] = v;
                 if (v <= 0f && targetFade <= 0f)
                 {
-                    r.GetPropertyBlock(_mpb);          // keep other values (storey dissolve)
-                    _mpb.SetFloat(FadeId, 0f);
-                    r.SetPropertyBlock(_mpb);
                     Restore(r);
+                    if (IsFogLit(r)) { r.GetPropertyBlock(_mpb); _mpb.SetFloat(FadeId, 0f); r.SetPropertyBlock(_mpb); } // keep storey dissolve
+                    else ClearFade(r);   // no block left: back in the SRP batcher
                     _done.Add(r);
                     continue;
                 }
-                r.GetPropertyBlock(_mpb);
-                _mpb.SetFloat(FadeId, v);
-                r.SetPropertyBlock(_mpb);
+                if (IsFogLit(r)) { r.GetPropertyBlock(_mpb); _mpb.SetFloat(FadeId, v); r.SetPropertyBlock(_mpb); }
+                else SetFade(r, v);
             }
             foreach (var r in _done) _fades.Remove(r);
         }

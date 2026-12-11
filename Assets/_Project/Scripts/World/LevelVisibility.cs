@@ -20,6 +20,7 @@ namespace Survival.World
             public int level;
             [NonSerialized] public Renderer[] renderers;
             [NonSerialized] public UnityEngine.Rendering.ShadowCastingMode[] shadowModes;
+            [NonSerialized] public bool[] dissolves;   // material has _Dissolve (FogLit); others just switch off
             [NonSerialized] public Light[] lights;
             [NonSerialized] public float dissolve;   // 0 = shown, 1 = gone
         }
@@ -50,7 +51,13 @@ namespace Survival.World
             {
                 g.renderers = g.root ? g.root.GetComponentsInChildren<Renderer>(true) : new Renderer[0];
                 g.shadowModes = new UnityEngine.Rendering.ShadowCastingMode[g.renderers.Length];
-                for (int i = 0; i < g.renderers.Length; i++) g.shadowModes[i] = g.renderers[i] ? g.renderers[i].shadowCastingMode : default;
+                g.dissolves = new bool[g.renderers.Length];
+                for (int i = 0; i < g.renderers.Length; i++)
+                {
+                    var r = g.renderers[i];
+                    g.shadowModes[i] = r ? r.shadowCastingMode : default;
+                    g.dissolves[i] = r && r.sharedMaterial && r.sharedMaterial.HasProperty(DissolveId);
+                }
                 g.lights = g.root ? g.root.GetComponentsInChildren<Light>(true) : new Light[0];
             }
             Refresh();
@@ -98,6 +105,7 @@ namespace Survival.World
                 r.shadowCastingMode = visible || mode == UnityEngine.Rendering.ShadowCastingMode.Off
                     ? mode : UnityEngine.Rendering.ShadowCastingMode.ShadowsOnly;
                 r.enabled = visible || mode != UnityEngine.Rendering.ShadowCastingMode.Off;
+                if (!g.dissolves[i]) continue;   // a property block would take it out of the SRP batcher
                 r.GetPropertyBlock(_mpb);
                 _mpb.SetFloat(DissolveId, g.dissolve);
                 r.SetPropertyBlock(_mpb);
