@@ -19,6 +19,7 @@ Shader "Survival/FogLit"
         _BaseMap ("Texture (Synty atlas; white = flat colour)", 2D) = "white" {}
         [Toggle] _NoCut ("Never fade", Float) = 0
         [Toggle] _NoOutline ("No wall-top outline (props)", Float) = 0
+        _Smoothness ("Smoothness (reflections, sun highlight)", Range(0, 1)) = 0.1
         [HideInInspector] _Fade ("Occluder fade", Range(0, 1)) = 0
         [HideInInspector] _Dissolve ("Storey dissolve", Range(0, 1)) = 0
         [HideInInspector] _FogOverride ("Building exterior fog (-1 = per pixel)", Float) = -1
@@ -42,6 +43,7 @@ Shader "Survival/FogLit"
             float4 _BaseMap_ST;
             float _NoCut;
             float _NoOutline;
+            float _Smoothness;
             float _Fade;         // 0..1, set per renderer by OccluderFader when it hides the player
             float _Dissolve;     // 0..1, set per renderer by LevelVisibility when a storey or roof is cut away
             float _FogOverride;  // >= 0: whole-building exterior value from BuildingExterior (1 lit, 0.3 remembered, 0 dark)
@@ -92,6 +94,10 @@ Shader "Survival/FogLit"
             #pragma multi_compile_fragment _ _ADDITIONAL_LIGHT_SHADOWS
             #pragma multi_compile_fragment _ _SHADOWS_SOFT _SHADOWS_SOFT_LOW _SHADOWS_SOFT_MEDIUM _SHADOWS_SOFT_HIGH
             #pragma multi_compile_fragment _ _SCREEN_SPACE_OCCLUSION
+            #pragma multi_compile _ LIGHTMAP_ON
+            #pragma multi_compile _ DIRLIGHTMAP_COMBINED
+            #pragma multi_compile_fragment _ _REFLECTION_PROBE_BLENDING
+            #pragma multi_compile_fragment _ _REFLECTION_PROBE_BOX_PROJECTION
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
 
             #include "FogCommon.hlsl"
@@ -134,7 +140,7 @@ Shader "Survival/FogLit"
                 return los * max(cone, max(peri, near));
             }
 
-            struct Attributes { float4 positionOS : POSITION; float3 normalOS : NORMAL; float2 uv : TEXCOORD0; };
+            struct Attributes { float4 positionOS : POSITION; float3 normalOS : NORMAL; float2 uv : TEXCOORD0; float2 lmUV : TEXCOORD1; };
             struct Varyings
             {
                 float4 positionCS : SV_POSITION;
@@ -143,6 +149,7 @@ Shader "Survival/FogLit"
                 float3 positionOS : TEXCOORD2;   // for blueprint edge lines on box shapes
                 float3 scaleOS    : TEXCOORD3;
                 float2 uv         : TEXCOORD4;
+                float2 lmUV       : TEXCOORD5;   // baked lightmap (static walls, floors, roofs, ground)
             };
             TEXTURE2D(_BaseMap); SAMPLER(sampler_BaseMap);
 
@@ -155,6 +162,7 @@ Shader "Survival/FogLit"
                 o.normalWS = TransformObjectToWorldNormal(i.normalOS);
                 o.positionOS = i.positionOS.xyz;
                 o.uv = TRANSFORM_TEX(i.uv, _BaseMap);
+                o.lmUV = i.lmUV * unity_LightmapST.xy + unity_LightmapST.zw;
                 o.scaleOS = float3(length(UNITY_MATRIX_M._m00_m10_m20), length(UNITY_MATRIX_M._m01_m11_m21), length(UNITY_MATRIX_M._m02_m12_m22));
                 return o;
             }
@@ -245,7 +253,14 @@ Shader "Survival/FogLit"
                 aoDirect = ao.directAmbientOcclusion; aoIndirect = ao.indirectAmbientOcclusion;
                 #endif
                 half ndl = saturate(dot(n, light.direction));
-                half3 incoming = SampleSH(n) * aoIndirect
+                // Indirect light: baked lightmap (bounced sun, sky and room light) on static surfaces,
+                // light probes (SH) on props and moving things.
+                #if defined(LIGHTMAP_ON)
+                half3 gi = SampleLightmap(i.lmUV, float2(0, 0), n);
+                #else
+                half3 gi = SampleSH(n);
+                #endif
+                half3 incoming = gi * aoIndirect
                                + light.color * (ndl * light.shadowAttenuation * light.distanceAttenuation * aoDirect);
                 #if defined(_ADDITIONAL_LIGHTS) || defined(_FORWARD_PLUS)
                 InputData inputData = (InputData)0;
@@ -258,6 +273,18 @@ Shader "Survival/FogLit"
                 LIGHT_LOOP_END
                 #endif
                 half3 lit = albedo * incoming;
+                // Reflections (reflection probes) and a soft sun highlight, scaled by smoothness.
+                if (_Smoothness > 0.001)
+                {
+                    half3 v = GetWorldSpaceNormalizeViewDir(i.positionWS);
+                    half nv = saturate(dot(n, v));
+                    half fres = 0.04 + 0.96 * pow(1 - nv, 5);
+                    half3 env = GlossyEnvironmentReflection(reflect(-v, n), i.positionWS, 1 - _Smoothness, aoIndirect, screenUV);
+                    lit += env * fres * _Smoothness;
+                    half3 h = normalize(light.direction + v);
+                    half specPow = exp2(10 * _Smoothness + 1);
+                    lit += light.color * (pow(saturate(dot(n, h)), specPow) * ndl * light.shadowAttenuation * _Smoothness * 0.25);
+                }
 
                 if (_FogEnabled > 0.5 && _FogIgnore < 0.5)
                 {
@@ -472,6 +499,36 @@ Shader "Survival/FogLit"
             {
                 ApplyOccluderFade(i.positionWS, i.positionCS);
                 return half4(normalize(i.normalWS), 0);
+            }
+            ENDHLSL
+        }
+        // Lightmap baking: tells the baker each surface's colour so bounced light picks it up.
+        Pass
+        {
+            Name "Meta"
+            Tags { "LightMode" = "Meta" }
+            Cull Off
+            HLSLPROGRAM
+            #pragma vertex vertMeta
+            #pragma fragment fragMeta
+            #pragma shader_feature EDITOR_VISUALIZATION
+            #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/MetaInput.hlsl"
+            struct AttributesMeta { float4 positionOS : POSITION; float2 uv0 : TEXCOORD0; float2 uv1 : TEXCOORD1; float2 uv2 : TEXCOORD2; };
+            struct VaryingsMeta { float4 positionCS : SV_POSITION; float2 uv : TEXCOORD0; };
+            TEXTURE2D(_BaseMap); SAMPLER(sampler_BaseMap);
+            VaryingsMeta vertMeta(AttributesMeta i)
+            {
+                VaryingsMeta o;
+                o.positionCS = UnityMetaVertexPosition(i.positionOS.xyz, i.uv1, i.uv2, unity_LightmapST, unity_DynamicLightmapST);
+                o.uv = TRANSFORM_TEX(i.uv0, _BaseMap);
+                return o;
+            }
+            half4 fragMeta(VaryingsMeta i) : SV_Target
+            {
+                UnityMetaInput m = (UnityMetaInput)0;
+                m.Albedo = SAMPLE_TEXTURE2D(_BaseMap, sampler_BaseMap, i.uv).rgb * _BaseColor.rgb;
+                m.Emission = 0;
+                return UnityMetaFragment(m);
             }
             ENDHLSL
         }

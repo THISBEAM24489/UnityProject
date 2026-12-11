@@ -461,6 +461,7 @@ namespace Survival.EditorTools
             m.shader = _fogLit;
             m.SetTexture("_BaseMap", tex ? tex : Texture2D.whiteTexture);
             m.SetFloat("_NoOutline", 1f);
+            m.SetFloat("_Smoothness", 0.15f);
             // Synty atlases are bright and saturated; a light grey tint keeps them in the same range as the greybox.
             m.SetColor("_BaseColor", tex ? new Color(0.92f, 0.92f, 0.92f, 1f) : new Color(tint.r, tint.g, tint.b, 1f));
             EditorUtility.SetDirty(m);

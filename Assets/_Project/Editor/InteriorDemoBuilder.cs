@@ -82,6 +82,10 @@ namespace Survival.EditorTools
             _enemy.SetColor("_RimColor", new Color(1f, 0.8f, 0.7f, 0.9f));
             _ghost = GhostMat();
             _loot = Mat("Loot", shader, new Color(1f, 0.78f, 0.15f));
+            // Smoothness: polished floors and tiles reflect the room probes; walls and grass stay matte.
+            _floor.SetFloat("_Smoothness", 0.35f); _tile.SetFloat("_Smoothness", 0.55f); _wall.SetFloat("_Smoothness", 0.05f);
+            _ground.SetFloat("_Smoothness", 0f); _porch.SetFloat("_Smoothness", 0.12f); _door.SetFloat("_Smoothness", 0.25f);
+            _furniture.SetFloat("_Smoothness", 0.25f); _soft.SetFloat("_Smoothness", 0.05f); _glass.SetFloat("_Smoothness", 0.9f);
             _player.SetFloat("_NoCut", 1f);
             _accent.SetFloat("_NoCut", 1f);
 
@@ -230,6 +234,12 @@ namespace Survival.EditorTools
             interactor.prompt = BuildUI();
 
             Directory(Root + "/Scenes");
+            // Baked bounce light, probes and reflections (bake with Survival/Bake Demo Lighting).
+            BakedLightingSetup.Setup(Rect.MinMaxRect(-1.2f, -1.2f, WorldMaxX - 0.3f, WorldMaxZ - 0.4f),
+                new[] { PlanRect(100, 145, 675, 1195), PlanRect(675, 398, 1232, 1345), PlanRect(455, 1195, 805, 1355), PlanRect(645, 1345, 1232, 1790),
+                        Rect.MinMaxRect(H2X, H2Z, H2X + 10.7f, H2Z + 6f) },
+                new[] { PlanRect(100, 145, 675, 1195), Rect.MinMaxRect(H2X, H2Z, H2X + 10.7f, H2Z + 6f) },
+                WallHeight, Level2);
             EditorSceneManager.SaveScene(scene, ScenePath);
             AddToBuildSettings(ScenePath);
             return $"Built {ScenePath}: {_walls.childCount} wall pieces ({_lipsTrimmed} lips trimmed), {_props.childCount} props, {_doorCount} doors, house {X(1238):F2} x {Z(145):F2} m; {house2}";
@@ -402,9 +412,9 @@ namespace Survival.EditorTools
             SyntyDresser.Place("SM_Prop_Deckchair_03", yard, new Vector3(15.0f, 0, 13.7f), 180f);
             // Stepping-stone paths from the front doors
             foreach (float z in new[] { 9.6f, 11.2f, 12.8f, 14.4f, 16.0f })
-                SyntyDresser.Place("SM_Env_PathBlock_01", yard, new Vector3(17.3f, -0.16f, z), 0f, 0.6f);
+                SyntyDresser.Place("SM_Env_PathBlock_01", yard, new Vector3(17.3f, -0.1f, z), 0f, 0.6f);
             foreach (float z in new[] { 1.2f, -0.2f })
-                SyntyDresser.Place("SM_Env_PathBlock_01", yard, new Vector3(4.25f, -0.16f, z), 0f, 0.6f);
+                SyntyDresser.Place("SM_Env_PathBlock_01", yard, new Vector3(4.25f, -0.1f, z), 0f, 0.6f);
             SyntyDresser.Place("SM_Prop_Flamingo_01", yard, new Vector3(16.0f, 0, 10.2f), 140f);
             SyntyDresser.Place("SM_Env_Gardenbox_Double_01", yard, new Vector3(12.4f, 0, 5.5f), 90f, 1f, true);
             SyntyDresser.Place("SM_Prop_HoseReel_01", yard, new Vector3(11.3f, 0, 6.8f), 90f);
@@ -715,7 +725,7 @@ namespace Survival.EditorTools
             AssetDatabase.CreateAsset(profile, path);
             var tm = profile.Add<Tonemapping>(true); tm.mode.Override(TonemappingMode.ACES);
             var ca = profile.Add<ColorAdjustments>(true);
-            ca.postExposure.Override(0.6f); ca.contrast.Override(6f); ca.saturation.Override(5f);
+            ca.postExposure.Override(0.5f); ca.contrast.Override(12f); ca.saturation.Override(8f);   // baked bounce light adds brightness; a bit more contrast for depth
             var wb = profile.Add<WhiteBalance>(true); wb.temperature.Override(3f);
             var bloom = profile.Add<Bloom>(true);
             bloom.threshold.Override(1.0f); bloom.intensity.Override(0.35f); bloom.scatter.Override(0.6f);

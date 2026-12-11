@@ -41,6 +41,7 @@ Material:
     - _NoCut: 1
     - _NoOutline: 0
     - _SeeThrough: 0
+    - _Smoothness: 0.9
     - _SrcBlend: 5
     - _ZWrite: 0
     m_Colors:
