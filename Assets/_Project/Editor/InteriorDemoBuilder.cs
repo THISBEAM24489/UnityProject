@@ -85,8 +85,6 @@ namespace Survival.EditorTools
             // Smoothness: polished floors and tiles reflect the room probes; walls and grass stay matte.
             _floor.SetFloat("_Smoothness", 0.35f); _tile.SetFloat("_Smoothness", 0.55f); _wall.SetFloat("_Smoothness", 0.05f);
             _ground.SetFloat("_Smoothness", 0f); _porch.SetFloat("_Smoothness", 0.12f); _door.SetFloat("_Smoothness", 0.25f);
-            _floor.SetFloat("_Grime", 0.55f); _tile.SetFloat("_Grime", 0.35f); _porch.SetFloat("_Grime", 0.5f);
-            _ground.SetFloat("_Grime", 0.45f); _ground.SetFloat("_Outdoor", 1f); _porch.SetFloat("_Outdoor", 1f);
             _furniture.SetFloat("_Smoothness", 0.25f); _soft.SetFloat("_Smoothness", 0.05f); _glass.SetFloat("_Smoothness", 0.9f);
             _player.SetFloat("_NoCut", 1f);
             _accent.SetFloat("_NoCut", 1f);
@@ -234,14 +232,6 @@ namespace Survival.EditorTools
             IndoorGrade(Rect.MinMaxRect(H2X, H2Z, H2X + 10.7f, H2Z + 6f));
             camData.renderShadows = true;
             camData.antialiasing = AntialiasingMode.FastApproximateAntialiasing;
-
-            // Night look (switch off the NightMode object for the daytime look).
-            var night = new GameObject("NightMode").AddComponent<NightMode>();
-            night.sun = light;
-            night.player = controller;
-            night.fog = fog;
-            night.mainCamera = cam;
-            night.rainMaterial = RainMat();
 
             BuildYards();
             BuildTestActors();
@@ -726,26 +716,6 @@ namespace Survival.EditorTools
                     l.shadowNearPlane = 0.1f;
                 }
             }
-        }
-
-        static Material RainMat()
-        {
-            string path = Root + "/Materials/Rain.mat";
-            var m = AssetDatabase.LoadAssetAtPath<Material>(path);
-            if (!m)
-            {
-                m = new Material(Shader.Find("Universal Render Pipeline/Particles/Unlit"));
-                AssetDatabase.CreateAsset(m, path);
-            }
-            m.SetFloat("_Surface", 1f); m.SetFloat("_Blend", 0f);
-            m.SetColor("_BaseColor", new Color(0.75f, 0.8f, 0.88f, 0.16f));
-            m.SetFloat("_SrcBlend", (float)UnityEngine.Rendering.BlendMode.SrcAlpha);
-            m.SetFloat("_DstBlend", (float)UnityEngine.Rendering.BlendMode.OneMinusSrcAlpha);
-            m.SetFloat("_ZWrite", 0f);
-            m.EnableKeyword("_SURFACE_TYPE_TRANSPARENT");
-            m.renderQueue = 3000;
-            EditorUtility.SetDirty(m);
-            return m;
         }
 
         /// <summary>Indoor grade inside a house footprint (blends in over 1 m at the walls): a little warmer
