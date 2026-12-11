@@ -36,6 +36,11 @@ namespace Survival.World
         public float entryMargin = 0.6f;
         [Tooltip("Seconds the dissolve takes.")]
         public float dissolveTime = 0.4f;
+        [Tooltip("Light probes stop at the ground floor's ceiling, so anything above it gets wildly over-bright light from extrapolated probes. Upper storeys' unbaked renderers, and the viewer while upstairs, use the scene ambient instead.")]
+        public bool upperFloorsUseAmbient = true;
+        Renderer[] _viewerRenderers;
+        UnityEngine.Rendering.LightProbeUsage[] _viewerProbeUsage;
+        bool _viewerOnAmbient;
         [Tooltip("From outside, the screen-space fog leaves everything above this height over the building's footprint as it is (the roof). 0 = off.")]
         public float roofClearHeight = 2.9f;
 
@@ -76,8 +81,16 @@ namespace Survival.World
                     g.shadowModes[i] = r ? r.shadowCastingMode : default;
                     g.dissolves[i] = r && r.sharedMaterial && r.sharedMaterial.HasProperty(DissolveId);
                     if (r && !g.dissolves[i]) Managed.Add(r);
+                    if (r && upperFloorsUseAmbient && g.level >= 1 && (r.lightmapIndex < 0 || r.lightmapIndex >= 65534))
+                        r.lightProbeUsage = UnityEngine.Rendering.LightProbeUsage.Off;
                 }
                 g.lights = g.root ? g.root.GetComponentsInChildren<Light>(true) : new Light[0];
+            }
+            if (viewer)
+            {
+                _viewerRenderers = viewer.GetComponentsInChildren<Renderer>(true);
+                _viewerProbeUsage = new UnityEngine.Rendering.LightProbeUsage[_viewerRenderers.Length];
+                for (int i = 0; i < _viewerRenderers.Length; i++) _viewerProbeUsage[i] = _viewerRenderers[i].lightProbeUsage;
             }
             Refresh();
             foreach (var g in groups) { g.dissolve = g.level <= _shownUpTo ? 0f : 1f; Apply(g); }
@@ -94,6 +107,14 @@ namespace Survival.World
         void LateUpdate()
         {
             Refresh();
+            bool ambient = upperFloorsUseAmbient && CurrentLevel >= 1;
+            if (ambient != _viewerOnAmbient && _viewerRenderers != null)
+            {
+                _viewerOnAmbient = ambient;
+                for (int i = 0; i < _viewerRenderers.Length; i++)
+                    if (_viewerRenderers[i] && _viewerProbeUsage[i] == UnityEngine.Rendering.LightProbeUsage.BlendProbes)
+                        _viewerRenderers[i].lightProbeUsage = ambient ? UnityEngine.Rendering.LightProbeUsage.Off : UnityEngine.Rendering.LightProbeUsage.BlendProbes;
+            }
             bool clear = roofClearHeight > 0f && !ViewerInside;
             Shader.SetGlobalFloat(ClearOnId, clear ? 1f : 0f);
             if (clear) { Shader.SetGlobalFloat(ClearYId, roofClearHeight); Shader.SetGlobalVector(ClearRectId, _clearRect); }
