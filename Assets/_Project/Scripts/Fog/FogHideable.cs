@@ -83,13 +83,13 @@ namespace Survival.Fog
         {
             if (!_ghost)
             {
-                _ghost = new GameObject(name + " (last seen)") { layer = 2 };
+                _ghost = new GameObject(name + " (last seen)") { layer = FogOfWar.MarkerLayer };
                 var list = new System.Collections.Generic.List<Renderer>();
                 foreach (var r in _renderers)
                 {
                     var mf = r ? r.GetComponent<MeshFilter>() : null;
                     if (!mf || !mf.sharedMesh) continue;
-                    var go = new GameObject(r.name) { layer = 2 };
+                    var go = new GameObject(r.name) { layer = FogOfWar.MarkerLayer };
                     go.transform.SetParent(_ghost.transform, false);
                     go.AddComponent<MeshFilter>().sharedMesh = mf.sharedMesh;
                     var gr = go.AddComponent<MeshRenderer>();

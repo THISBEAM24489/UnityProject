@@ -51,17 +51,64 @@ namespace Survival.EditorTools
                 map.GetArrayElementAtIndex(map.arraySize - 1).longValue = id;
                 so.ApplyModifiedPropertiesWithoutUndo();
             }
-            // Before transparents: glass, light beams, sound rings and last-seen ghosts draw over the fog.
-            feature.injectionPoint = FullScreenPassRendererFeature.InjectionPoint.BeforeRenderingTransparents;
+            // After transparents, so window glass and light beams are fogged too (glass drawn over the
+            // fog showed floating panes in hidden rooms). Sound rings and last-seen ghosts are on the
+            // FogMarkers layer, left out of the normal passes and drawn after the fog by a RenderObjects pass.
+            feature.injectionPoint = FullScreenPassRendererFeature.InjectionPoint.BeforeRenderingPostProcessing;
             feature.requirements = ScriptableRenderPassInput.Depth | ScriptableRenderPassInput.Normal;
             feature.fetchColorBuffer = true;
             feature.passMaterial = mat;
             feature.passIndex = 0;
             feature.SetActive(true);
             EditorUtility.SetDirty(feature);
+            AddMarkerPass(data);
             EditorUtility.SetDirty(data);
             AssetDatabase.SaveAssets();
-            return $"{FeatureName} on {RendererPath}";
+            return $"{FeatureName} and {MarkerFeatureName} on {RendererPath}";
+        }
+
+        const string MarkerFeatureName = "FogMarkers";
+        const int MarkerLayer = 8;
+
+        /// <summary>Layer 8 "FogMarkers", left out of the renderer's own passes and drawn after the fog.</summary>
+        static void AddMarkerPass(UniversalRendererData data)
+        {
+            var tags = new SerializedObject(AssetDatabase.LoadAllAssetsAtPath("ProjectSettings/TagManager.asset")[0]);
+            var layers = tags.FindProperty("layers");
+            var slot = layers.GetArrayElementAtIndex(MarkerLayer);
+            if (slot.stringValue != MarkerFeatureName)
+            {
+                if (!string.IsNullOrEmpty(slot.stringValue)) throw new System.Exception($"Layer {MarkerLayer} is already used by {slot.stringValue}");
+                slot.stringValue = MarkerFeatureName;
+                tags.ApplyModifiedPropertiesWithoutUndo();
+            }
+            int bit = 1 << MarkerLayer;
+            data.opaqueLayerMask &= ~bit;
+            data.transparentLayerMask &= ~bit;
+
+            var feature = data.rendererFeatures.OfType<RenderObjects>().FirstOrDefault(f => f.name == MarkerFeatureName);
+            if (!feature)
+            {
+                feature = ScriptableObject.CreateInstance<RenderObjects>();
+                feature.name = MarkerFeatureName;
+                AssetDatabase.AddObjectToAsset(feature, data);
+                var so = new SerializedObject(data);
+                var list = so.FindProperty("m_RendererFeatures");
+                var map = so.FindProperty("m_RendererFeatureMap");
+                list.arraySize++;
+                list.GetArrayElementAtIndex(list.arraySize - 1).objectReferenceValue = feature;
+                AssetDatabase.TryGetGUIDAndLocalFileIdentifier(feature, out _, out long id);
+                map.arraySize++;
+                map.GetArrayElementAtIndex(map.arraySize - 1).longValue = id;
+                so.ApplyModifiedPropertiesWithoutUndo();
+            }
+            // Same event as the fog pass and listed after it, so it runs right after the fog.
+            feature.settings.Event = RenderPassEvent.BeforeRenderingPostProcessing;
+            feature.settings.filterSettings.RenderQueueType = RenderQueueType.Transparent;
+            feature.settings.filterSettings.LayerMask = bit;
+            feature.settings.filterSettings.PassNames = new string[0];
+            feature.SetActive(true);
+            EditorUtility.SetDirty(feature);
         }
 
         [MenuItem("Survival/Office/Fog of war")]
@@ -99,7 +146,9 @@ namespace Survival.EditorTools
             fog.mapMistColour = new Color(0.075f, 0.085f, 0.105f);
             fog.mapMistVariation = 0.18f;
             fog.mapUnseenScene = 0.35f;
-            fog.mapMemoryColour = 0.45f;
+            // Remembered rooms clearly grey and dark, so they never read as in sight (option C, 2026-12-11).
+            fog.mapMemoryColour = 0.1f;
+            fog.screenMemoryBrightness = 0.28f;
             fog.mapWallOutline = new Color(0.55f, 0.58f, 0.62f);
 
             var markers = fog.gameObject.AddComponent<NoiseMarkers>();

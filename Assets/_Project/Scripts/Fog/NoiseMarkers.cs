@@ -64,7 +64,7 @@ namespace Survival.Fog
             foreach (var p in _pool) if (!p.line.enabled && p.age >= 0f) { m = p; break; }
             if (m == null)
             {
-                var go = new GameObject("NoiseMarker") { layer = 2 };
+                var go = new GameObject("NoiseMarker") { layer = FogOfWar.MarkerLayer };
                 go.transform.SetParent(transform, false);
                 var lr = go.AddComponent<LineRenderer>();
                 lr.sharedMaterial = markerMaterial;

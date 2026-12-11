@@ -254,6 +254,15 @@ namespace Survival.Fog
         int _memW, _memH;
         float _decayAcc;
 
+        /// <summary>
+        /// Layer for sound rings and last-seen ghosts: "FogMarkers" when the project has it (the renderer
+        /// draws that layer after the screen-space fog, so markers are never hidden by it), else Ignore Raycast.
+        /// </summary>
+        public static int MarkerLayer
+        {
+            get { int l = LayerMask.NameToLayer("FogMarkers"); return l >= 0 ? l : 2; }
+        }
+
         /// <summary>True when the GPU vision map is in use (false = CPU rays).</summary>
         public bool UsingGpuVision => _gpu;
         /// <summary>True once gameplay reads the GPU map (before that, CPU rays are used).</summary>
