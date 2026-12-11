@@ -139,8 +139,12 @@ namespace Survival.EditorTools
                 // Grab and flinch play in place (the grab holds the player, a hit must not shove). The knockback clips
                 // keep their travel as root motion, which PlayerAnimator discards: PlayerHealth moves the player
                 // the same distance itself, stopping at walls.
-                bool inPlace = n == "player_grabbed_bitten" || n == "player_hit_rifle";
-                c.lockRootPositionXZ = inPlace; c.keepOriginalPositionXZ = inPlace;
+                // Getting Bit walks ~2 m backwards: kept as root motion (which PlayerAnimator discards while grabbed),
+                // not baked into the pose, or the body drifts away from the zombie holding it.
+                bool inPlace = n == "player_hit_rifle";
+                // Baked about the centre of mass (not the original root), so the body stays over the player instead
+                // of drifting off with the clip's own travel (Getting Bit walks 1.7 m).
+                c.lockRootPositionXZ = inPlace; c.keepOriginalPositionXZ = false;
                 c.loopTime = c.loopPose = n == "player_wall_slump_dazed";
                 mi.clipAnimations = new[] { c };
                 mi.SaveAndReimport();
@@ -317,7 +321,7 @@ namespace Survival.EditorTools
 
             // Knockback (PlayerHealth sets Knock: 1 stagger, 2 back into a wall, 3 slumped dazed against it, 0 done).
             ac.AddParameter("Knock", AnimatorControllerParameterType.Int);
-            var knocks = new[] { ("Stagger", "player_knockback_stagger", 1, 0.1f, 0.3f), ("WallImpact", "player_wall_impact", 2, 0.08f, 0.3f), ("WallSlump", "player_wall_slump_dazed", 3, 0.35f, 0.5f) };
+            var knocks = new[] { ("Stagger", "player_knockback_stagger", 1, 0.2f, 0.3f), ("WallImpact", "player_wall_impact", 2, 0.08f, 0.3f), ("WallSlump", "player_wall_slump_dazed", 3, 0.35f, 0.5f) };
             for (int i = 0; i < knocks.Length; i++)
             {
                 var (name, clipName, value, inDur, outDur) = knocks[i];

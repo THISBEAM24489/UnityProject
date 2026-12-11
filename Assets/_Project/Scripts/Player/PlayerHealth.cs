@@ -34,8 +34,16 @@ namespace Survival.Player
         public int breakFreePresses = 7;
 
         [Header("Knockback")]
-        [Tooltip("Seconds the knockback slide takes (it eases out, like the stagger clip's steps back).")]
+        [Tooltip("Seconds the knockback slide takes when there is no animator to drive it.")]
         public float knockbackTime = 0.8f;
+        [Tooltip("Metres the stagger clip steps back before control returns (Stagger Lock Time); scaled to Release Knockback.")]
+        public float staggerClipTravel = 0.7f;
+        [Tooltip("Share of the wall-impact clip's forward stumble (off the wall) that moves the player. 1 = feet stay planted.")]
+        [Range(0f, 1f)] public float wallImpactTravel = 1f;
+        [Tooltip("Room kept beside the player when slammed into a wall (corners, furniture), so flung arms and legs don't sink into it.")]
+        public float wallSideClearance = 0.5f;
+        [Tooltip("The wall bounce stops this close to a zombie, instead of walking through it.")]
+        public float zombieClearance = 0.7f;
         [Tooltip("Seconds input stays locked by a stagger in open space.")]
         public float staggerLockTime = 1.1f;
         [Tooltip("Seconds input stays locked after slamming into a wall.")]
@@ -70,6 +78,7 @@ namespace Survival.Player
         enum Knock { None = 0, Stagger = 1, Impact = 2, Slump = 3 }
         Knock _kb;
         float _kbT, _kbDist, _kbDone;
+        ZombieAI[] _zombies = Array.Empty<ZombieAI>();
         bool _kbHard, _grabHurt;
         /// <summary>Being knocked back, against a wall, or slumped (input locked).</summary>
         public bool IsKnockedBack => _kb != Knock.None;
@@ -207,6 +216,7 @@ namespace Survival.Player
             _kbDist = Mathf.Max(0f, distance);
             _kbHard = hard || Current <= hardHitHealth;
             _kbT = _kbDone = 0f;
+            _zombies = FindObjectsByType<ZombieAI>(FindObjectsSortMode.None);
             // The stagger clip reels backwards: face away from the push.
             transform.rotation = Quaternion.LookRotation(-_knockDir);
             if (_pc) _pc.InputLocked = true;
@@ -225,6 +235,9 @@ namespace Survival.Player
             _kbT += dt;
             switch (_kb)
             {
+                case Knock.Stagger when _anim: // the clip's root motion drives it (KnockbackRootMotion)
+                    if (_kbT >= staggerLockTime) EndKnockback(getUpTime * 0.5f);
+                    break;
                 case Knock.Stagger:
                 {
                     float t = Mathf.Clamp01(_kbT / Mathf.Max(0.01f, knockbackTime));
@@ -251,6 +264,40 @@ namespace Survival.Player
                 case Knock.Slump:
                     if (_kbT >= dazedTime) EndKnockback(getUpTime);
                     break;
+            }
+        }
+
+        /// <summary>Root motion of the knockback clips, from PlayerAnimator: stagger travel scaled to the knockback
+        /// distance and stopped at obstacles; the wall-impact stumble off the wall, short of any zombie.</summary>
+        public void KnockbackRootMotion(Vector3 delta)
+        {
+            if (!_pc) return;
+            delta = Flat(delta);
+            float len = delta.magnitude;
+            if (len < 1e-5f) return;
+            if (_kb == Knock.Stagger)
+            {
+                float step = len * _kbDist / Mathf.Max(0.05f, staggerClipTravel);
+                // Never further than the knockback distance, and only ever away from the zombie.
+                step = Mathf.Min(step, Mathf.Max(0f, _kbDist * 1.05f - _kbDone));
+                if (step <= 0f) return;
+                if (SweepObstacle(step, out var hit))
+                {
+                    _pc.Push(_knockDir * Mathf.Max(0f, hit.distance - 0.02f));
+                    HitWall(hit);
+                    return;
+                }
+                _pc.Push(_knockDir * step);
+                _kbDone += step;
+            }
+            else if (_kb == Knock.Impact && wallImpactTravel > 0f)
+            {
+                Vector3 move = delta * wallImpactTravel;
+                Vector3 next = transform.position + move;
+                foreach (var z in _zombies)
+                    if (z && z.Current != ZombieAI.State.Dead && Flat(next - z.transform.position).magnitude < zombieClearance
+                        && Vector3.Dot(move, z.transform.position - transform.position) > 0f) return;
+                _pc.Push(move);
             }
         }
 
@@ -283,9 +330,32 @@ namespace Survival.Player
             // Back flush to the surface: face straight out of it.
             Vector3 away = Flat(hit.normal);
             if (away.sqrMagnitude > 1e-4f) transform.rotation = Quaternion.LookRotation(away.normalized);
+            KeepClear(away.normalized);
             if (_shake) _shake.Shake(wallShake, 0.3f);
             WallHit?.Invoke(hit.point);
             SetKnock(_kbHard ? Knock.Slump : Knock.Impact);
+        }
+
+        // Slides the player off nearby surfaces: the wall behind stays at the capsule's radius, anything to the
+        // sides (a corner, a cabinet) is kept wallSideClearance away, so the slump's spread arms and legs fit.
+        void KeepClear(Vector3 outOfWall)
+        {
+            if (!_pc || !_cc) return;
+            Vector3 push = Vector3.zero;
+            Vector3 o = transform.position + Vector3.up * 0.35f;
+            for (int i = 0; i < 8; i++)
+            {
+                Vector3 d = Quaternion.Euler(0f, i * 45f, 0f) * Vector3.forward;
+                float back = Mathf.Max(0f, Vector3.Dot(d, -outOfWall));
+                float need = Mathf.Lerp(wallSideClearance, _cc.radius + 0.02f, back * back);
+                if (!Physics.Raycast(o, d, out var h, need, obstacleMask, QueryTriggerInteraction.Ignore)) continue;
+                if (h.collider.transform.root == transform.root || h.collider.GetComponentInParent<ZombieAI>()) continue;
+                var door = h.collider.GetComponentInParent<Door>();
+                if (door && door.IsOpen) continue;
+                push -= d * (need - h.distance);
+            }
+            push = Vector3.ClampMagnitude(Flat(push), 0.35f);
+            if (push.sqrMagnitude > 1e-6f) _pc.Push(push);
         }
 
         void EndKnockback(float blend)
