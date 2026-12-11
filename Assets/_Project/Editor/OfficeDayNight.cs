@@ -19,7 +19,7 @@ namespace Survival.EditorTools
         const string ScenePath = "Assets/_Project/Scenes/OfficeLightTest.unity";
         const string Folder = "Assets/_Project/Lighting";
 
-        static readonly Color DaySky = new Color(0.50f, 0.58f, 0.70f), DayEquator = new Color(0.42f, 0.41f, 0.39f), DayGround = new Color(0.20f, 0.18f, 0.16f);
+        static readonly Color DaySky = new Color(0.60f, 0.64f, 0.70f), DayEquator = new Color(0.52f, 0.49f, 0.45f), DayGround = new Color(0.32f, 0.28f, 0.24f);
         const float NightWindowIntensity = 2.5f, NightWindowTemp = 9000f, DayWindowIntensity = 6f, DayWindowTemp = 6500f;
 
         [MenuItem("Survival/Office/Day-Night (bake both)")]
@@ -45,7 +45,7 @@ namespace Survival.EditorTools
             dn.night.ambientGround = RenderSettings.ambientGroundColor; dn.night.reflectionIntensity = RenderSettings.reflectionIntensity;
             dn.night.roomGradeWeight = 1f;
             dn.day.ambientSky = DaySky; dn.day.ambientEquator = DayEquator; dn.day.ambientGround = DayGround;
-            dn.day.reflectionIntensity = 0.8f; dn.day.roomGradeWeight = 0.3f;
+            dn.day.reflectionIntensity = 0.8f; dn.day.roomGradeWeight = 0f;
 
             EditorUtility.SetDirty(dn);
             EditorSceneManager.MarkSceneDirty(scene); EditorSceneManager.SaveScene(scene);
@@ -58,7 +58,12 @@ namespace Survival.EditorTools
             dn.enabled = false;
             ConfigureForBake(dn, day: true);
             // Day bake keeps the roof and ceiling hidden, so sky light fills the rooms from above like the realtime sun.
-            dn.sun.transform.rotation = Quaternion.Euler(72f, 236.7f, 0f);
+            // Warm, strong sun. Mixed + Baked Indirect: direct light and shadows stay realtime, its bounce light is baked into the day set.
+            dn.sun.transform.rotation = Quaternion.Euler(64f, 236.7f, 0f);
+            dn.sun.color = new Color(1f, 0.92f, 0.80f); dn.sun.intensity = 2f; dn.sun.bounceIntensity = 1f;
+            dn.sun.lightmapBakeType = LightmapBakeType.Mixed;
+            Lightmapping.lightingSettings.mixedBakeMode = MixedLightingMode.IndirectOnly;
+            EditorUtility.SetDirty(dn.sun); EditorUtility.SetDirty(Lightmapping.lightingSettings);
             var started = System.DateTime.Now;
             if (!Lightmapping.BakeAsync()) return "day bake did not start";
             while (Lightmapping.isRunning) await Task.Delay(500);
