@@ -6,8 +6,9 @@ namespace Survival.World
     /// <summary>
     /// Rival operator (enemy PMC), first pass: roams only. Walks between waypoints (or random NavMesh points
     /// around its start), stands a few seconds, sometimes jogs. No player detection or combat yet.
-    /// The NavMeshAgent moves the root; the rifle walk/run blend is played at a rate that matches the
-    /// ground speed so the feet don't slide.
+    /// Root motion, like the zombies and the player: the NavMeshAgent only plans the path (updatePosition
+    /// off); the rifle idle / walk / run clips move the root, forwarded by RivalOperatorAnimator.OnAnimatorMove
+    /// and kept on the NavMesh through agent.nextPosition.
     /// </summary>
     [RequireComponent(typeof(NavMeshAgent))]
     public class RivalOperatorAI : MonoBehaviour
@@ -51,15 +52,26 @@ namespace Survival.World
         {
             _agent = GetComponent<NavMeshAgent>();
             _agent.updateRotation = false;
-            _agent.updatePosition = true;
+            _agent.updatePosition = false;
+            _agent.autoBraking = true;
             _anim = GetComponentInChildren<Animator>();
-            if (_anim) _anim.applyRootMotion = false;
+            if (_anim)
+            {
+                _anim.applyRootMotion = false; // RivalOperatorAnimator forwards the root motion to ApplyRootMotion
+                var fwd = _anim.GetComponent<RivalOperatorAnimator>();
+                if (!fwd) fwd = _anim.gameObject.AddComponent<RivalOperatorAnimator>();
+                fwd.ai = this;
+            }
             _home = transform.position;
         }
 
         void Start()
         {
-            if (NavMesh.SamplePosition(transform.position, out var hit, 2f, NavMesh.AllAreas)) _agent.Warp(hit.position);
+            if (NavMesh.SamplePosition(transform.position, out var hit, 2f, NavMesh.AllAreas))
+            {
+                _agent.Warp(hit.position);
+                transform.position = hit.position;
+            }
             _wait = Random.Range(0.5f, pause.y);
         }
 
@@ -95,18 +107,38 @@ namespace Survival.World
                 transform.rotation = Quaternion.RotateTowards(transform.rotation, target, turnSpeed * dt);
                 align = Mathf.Clamp01(Vector3.Dot(transform.forward, dir.normalized));
             }
-            _agent.speed = Mathf.Max(0.05f, _cruise * (0.1f + 0.9f * align * align));
+            // Root speed asked of the animation: turn first, then go; ease off on the last metre so it stops on the spot.
+            float want = 0f;
+            if (_moving)
+            {
+                float left = _agent.pathPending ? 9f : _agent.remainingDistance;
+                want = _cruise * align * align * (Mathf.Clamp01(left / 1f) * 0.7f + 0.3f);
+                _agent.speed = Mathf.Max(0.1f, _cruise);
+            }
+            _speed = Mathf.MoveTowards(_speed, want, 4f * dt);
 
             Animate(dt);
         }
 
+        /// <summary>Moves the root by the clips' horizontal root motion, kept on the NavMesh. From RivalOperatorAnimator.</summary>
+        public void ApplyRootMotion(Vector3 delta, float dt)
+        {
+            delta.y = 0f;
+            Vector3 pos = transform.position + delta;
+            if (OnMesh)
+            {
+                _agent.nextPosition = pos; // the agent slides it along the NavMesh (walls, edges)
+                pos = _agent.nextPosition;
+                if (dt > 0f) _agent.velocity = delta / dt;
+            }
+            transform.position = pos;
+        }
+
         void Animate(float dt)
         {
-            Vector3 v = _agent.velocity; v.y = 0f;
-            _speed = Mathf.Lerp(_speed, v.magnitude, 1f - Mathf.Exp(-dt / 0.12f));
             if (!_anim) return;
-            // Speed picks the blend (idle 0, walk at walkClipSpeed, run at runClipSpeed); MoveRate scales
-            // playback so the blended stride covers exactly the ground the agent moves.
+            // Speed picks the blend (idle 0, walk at walkClipSpeed, run at runClipSpeed, m/s at playback 1);
+            // MoveRate slows the walk for speeds under it. Root motion then gives exactly that ground speed.
             float rate = _speed < 0.05f ? 1f : _speed < walkClipSpeed ? Mathf.Max(0.5f, _speed / walkClipSpeed) : 1f;
             float blend = _speed < 0.05f ? 0f : _speed / rate;
             _anim.SetFloat(SpeedId, blend, 0.1f, dt);

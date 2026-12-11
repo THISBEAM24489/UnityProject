@@ -9,7 +9,7 @@ using UnityEngine;
 namespace Survival.EditorTools
 {
     /// <summary>
-    /// Rival operators (enemy PMCs), first pass: roaming only. Builds the RivalOperator Animator Controller
+    /// Rival operators (enemy PMCs), first pass: roaming only, moved by the clips' root motion. Builds the RivalOperator Animator Controller
     /// (rifle idle / walk / run from the Mixamo Rifle 8-Way pack), and puts operators in the open scene where
     /// the test zombies stand, with the zombies' routes, then switches the zombies off (kept, not deleted).
     /// Stand-in art: Synty POLYGON Office security guards holding the Office pack's toy rifle (no military
@@ -109,7 +109,8 @@ namespace Survival.EditorTools
                 ai.waypoints = za && za.waypoints != null && za.waypoints.Length > 0 ? za.waypoints
                     : z.GetComponent<PatrolMover>()?.waypoints;
 
-                AddModel(root.transform, Characters[i++ % Characters.Length]);
+                var model = AddModel(root.transform, Characters[i++ % Characters.Length]);
+                model.AddComponent<RivalOperatorAnimator>().ai = ai; // root motion -> RivalOperatorAI
 
                 Undo.RecordObject(z.gameObject, "Disable zombie");
                 z.gameObject.SetActive(false);
