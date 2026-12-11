@@ -178,7 +178,7 @@ namespace Survival.EditorTools
         }
 
         /// <summary>
-        /// Test walkers (as in InteriorTest) so the fog's gameplay side can be seen: they show only in
+        /// Test walkers (Synty City Zombies, see ZombieSetup) so the fog's gameplay side can be seen: they show only in
         /// sight, leave a red last-seen ghost when lost, and their footsteps make sound rings behind walls.
         /// Each walks the longest clear straight line found near its spot.
         /// </summary>
@@ -187,9 +187,8 @@ namespace Survival.EditorTools
             var old = GameObject.Find("TestActors");
             if (old) Object.DestroyImmediate(old);
             var root = new GameObject("TestActors").transform;
-            var body = AssetDatabase.LoadAssetAtPath<Material>("Assets/_Project/Materials/DummyEnemy.mat");
             var ghost = AssetDatabase.LoadAssetAtPath<Material>("Assets/_Project/Materials/EnemyGhost.mat");
-            var spots = new[] { ("Dummy_Office", new Vector3(10f, 0f, -1.5f)), ("Dummy_Corridor", new Vector3(8f, 0f, 5.5f)), ("Dummy_Lounge", new Vector3(1f, 0f, -1.5f)) };
+            var spots = new[] { ("Zombie_Office", new Vector3(10f, 0f, -1.5f)), ("Zombie_Corridor", new Vector3(8f, 0f, 5.5f)), ("Zombie_Lounge", new Vector3(1f, 0f, -1.5f)) };
             var made = new System.Collections.Generic.List<string>();
             foreach (var (name, spot) in spots)
             {
@@ -197,22 +196,10 @@ namespace Survival.EditorTools
                 var go = new GameObject(name) { layer = 2 };
                 go.transform.SetParent(root, false);
                 go.transform.position = a;
-                var capsule = GameObject.CreatePrimitive(PrimitiveType.Capsule);
-                capsule.name = "Body"; capsule.layer = 2;
-                Object.DestroyImmediate(capsule.GetComponent<Collider>());
-                capsule.transform.SetParent(go.transform, false);
-                capsule.transform.localPosition = new Vector3(0, 0.9f, 0);
-                capsule.transform.localScale = new Vector3(0.6f, 0.9f, 0.6f);
-                capsule.GetComponent<Renderer>().sharedMaterial = body;
-                var eye = GameObject.CreatePrimitive(PrimitiveType.Cube);
-                eye.name = "Facing"; eye.layer = 2;
-                Object.DestroyImmediate(eye.GetComponent<Collider>());
-                eye.transform.SetParent(go.transform, false);
-                eye.transform.localPosition = new Vector3(0, 1.35f, 0.32f);
-                eye.transform.localScale = new Vector3(0.2f, 0.12f, 0.25f);
-                eye.GetComponent<Renderer>().sharedMaterial = body;
+                ZombieSetup.AddModel(go.transform, ZombieSetup.Prefabs[made.Count % ZombieSetup.Prefabs.Length], go.layer);
                 var patrol = go.AddComponent<PatrolMover>();
                 patrol.waypoints = new[] { a, b };
+                patrol.speed = 0.9f; // shambling
                 var hide = go.AddComponent<FogHideable>();
                 hide.mode = FogHideable.Mode.Dynamic;
                 hide.checkHeight = 1.0f;

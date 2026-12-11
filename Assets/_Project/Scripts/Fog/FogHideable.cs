@@ -76,7 +76,22 @@ namespace Survival.Fog
         }
 
         void OnDisable() => HideGhost();
-        void OnDestroy() { if (_ghost) Destroy(_ghost); }
+        void OnDestroy()
+        {
+            if (!_ghost) return;
+            foreach (var mf in _ghost.GetComponentsInChildren<MeshFilter>(true))
+                if (mf.sharedMesh && mf.sharedMesh.name.EndsWith("(ghost pose)")) Destroy(mf.sharedMesh);
+            Destroy(_ghost);
+        }
+
+        // The mesh a renderer draws: a MeshFilter's, or a skinned mesh (baked in its pose for the ghost).
+        static Mesh GhostSource(Renderer r)
+        {
+            if (!r) return null;
+            if (r is SkinnedMeshRenderer smr) return smr.sharedMesh;
+            var mf = r.GetComponent<MeshFilter>();
+            return mf ? mf.sharedMesh : null;
+        }
 
         // A frozen copy of the visible meshes at the spot where this was last seen.
         void ShowGhost()
@@ -87,11 +102,12 @@ namespace Survival.Fog
                 var list = new System.Collections.Generic.List<Renderer>();
                 foreach (var r in _renderers)
                 {
-                    var mf = r ? r.GetComponent<MeshFilter>() : null;
-                    if (!mf || !mf.sharedMesh) continue;
+                    var mesh = GhostSource(r);
+                    if (!mesh) continue;
                     var go = new GameObject(r.name) { layer = FogOfWar.MarkerLayer };
                     go.transform.SetParent(_ghost.transform, false);
-                    go.AddComponent<MeshFilter>().sharedMesh = mf.sharedMesh;
+                    // Skinned meshes get their own mesh, baked in the current pose each time the ghost is left.
+                    go.AddComponent<MeshFilter>().sharedMesh = r is SkinnedMeshRenderer ? new Mesh { name = r.name + " (ghost pose)" } : mesh;
                     var gr = go.AddComponent<MeshRenderer>();
                     gr.sharedMaterial = ghostMaterial;
                     gr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
@@ -105,11 +121,16 @@ namespace Survival.Fog
             for (int i = 0, k = 0; i < _renderers.Length; i++)
             {
                 var r = _renderers[i];
-                var mf = r ? r.GetComponent<MeshFilter>() : null;
-                if (!mf || !mf.sharedMesh) continue;
-                var t = _ghostRenderers[k++].transform;
+                if (!GhostSource(r)) continue;
+                var gr = _ghostRenderers[k++];
+                var t = gr.transform;
                 t.SetPositionAndRotation(r.transform.position, r.transform.rotation);
-                t.localScale = r.transform.lossyScale;
+                if (r is SkinnedMeshRenderer smr)
+                {
+                    smr.BakeMesh(gr.GetComponent<MeshFilter>().sharedMesh, true); // scale baked in
+                    t.localScale = Vector3.one;
+                }
+                else t.localScale = r.transform.lossyScale;
             }
             _ghostPos = transform.position;
             _ghostAge = 0f;
