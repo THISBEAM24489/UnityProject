@@ -122,10 +122,26 @@ namespace Survival.EditorTools
             return tr;
         }
 
+        /// <summary>
+        /// An empty controller at <paramref name="path"/>. An existing one is emptied in place, so it keeps its GUID
+        /// and every Animator that uses it stays linked (deleting and re-creating would break those references).
+        /// </summary>
+        public static AnimatorController FreshController(string path)
+        {
+            var ac = AssetDatabase.LoadAssetAtPath<AnimatorController>(path);
+            if (!ac) return AnimatorController.CreateAnimatorControllerAtPath(path);
+            foreach (var o in AssetDatabase.LoadAllAssetsAtPath(path))
+                if (o && o != ac) Object.DestroyImmediate(o, true);
+            ac.parameters = new AnimatorControllerParameter[0];
+            var sm = new AnimatorStateMachine { name = "Base Layer", hideFlags = HideFlags.HideInHierarchy };
+            AssetDatabase.AddObjectToAsset(sm, ac);
+            ac.layers = new[] { new AnimatorControllerLayer { name = "Base Layer", stateMachine = sm, defaultWeight = 1f } };
+            return ac;
+        }
+
         public static string BuildController()
         {
-            AssetDatabase.DeleteAsset(ControllerPath);
-            var ac = AnimatorController.CreateAnimatorControllerAtPath(ControllerPath);
+            var ac = FreshController(ControllerPath);
             foreach (var p in new[] { "MoveX", "MoveY", "Speed" }) ac.AddParameter(p, AnimatorControllerParameterType.Float);
             ac.AddParameter("Crouch", AnimatorControllerParameterType.Bool);
             ac.AddParameter("Aiming", AnimatorControllerParameterType.Bool);

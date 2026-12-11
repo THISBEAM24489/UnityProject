@@ -9,17 +9,16 @@ using UnityEngine;
 namespace Survival.EditorTools
 {
     /// <summary>
-    /// Synty POLYGON City Zombies as enemies: Humanoid import for Mixamo zombie clips, the ZombieLocomotion
-    /// Animator Controller, and a helper that puts a zombie model under an enemy root. Re-runnable.
-    /// Clips: put Mixamo FBX files in <see cref="ClipDir"/>; a file whose name has "idle", "walk",
-    /// "attack" (or "punch", "bite", "scream") or "death" (or "dying") fills that role. Missing idle or walk
-    /// clips fall back to the player's Rifle 8-Way idle and walk until zombie clips are added.
+    /// Synty POLYGON City Zombies as enemies: Humanoid import of the Mixamo zombie clips (zombie_walk, downloaded
+    /// with skin, makes the avatar; the rest copy it), the ZombieLocomotion Animator Controller (calm, investigate,
+    /// alert + scream, hunt, three attacks, two hit reactions, two deaths), and helpers that put a zombie model and
+    /// a root-motion NavMesh brain (ZombieAI) on an enemy root. Re-runnable.
     /// </summary>
     public static class ZombieSetup
     {
         public const string ClipDir = "Assets/_Project/Animations/Mixamo/Zombie";
         public const string ControllerPath = "Assets/_Project/Animations/ZombieLocomotion.controller";
-        const string AvatarModel = PlayerAnimationSetup.ClipDir + "/X Bot.fbx";
+        const string AvatarModel = ClipDir + "/zombie_walk.fbx";
 
         public static readonly string[] Prefabs =
         {
@@ -34,113 +33,262 @@ namespace Survival.EditorTools
         [MenuItem("Survival/Enemies/Build Zombie Controller")]
         static void BuildMenu() => Debug.Log(BuildController());
 
-        static string Role(string n)
-        {
-            n = n.ToLowerInvariant();
-            if (n.Contains("death") || n.Contains("dying")) return "death";
-            if (n.Contains("attack") || n.Contains("punch") || n.Contains("bite") || n.Contains("scream")) return "attack";
-            if (n.Contains("walk")) return "walk";
-            if (n.Contains("idle")) return "idle";
-            return null;
-        }
+        static bool IsLoop(string n) => n.Contains("idle") || n.Contains("walk") || n == "zombie_run" || n == "zombie_crawl";
 
         public static string ImportClips()
         {
             if (!AssetDatabase.IsValidFolder(ClipDir)) return "no zombie clips yet (" + ClipDir + ")";
-            var avatar = AssetDatabase.LoadAllAssetsAtPath(AvatarModel).OfType<Avatar>().FirstOrDefault();
-            if (!avatar || !avatar.isHuman) return "run Survival > Player Model > Import Mixamo Rifle Clips first (X Bot avatar)";
+            var src = (ModelImporter)AssetImporter.GetAtPath(AvatarModel);
+            if (!src) return "missing " + AvatarModel + " (the zombie walk downloaded with skin)";
             var sb = new StringBuilder();
+            src.animationType = ModelImporterAnimationType.Human;
+            src.avatarSetup = ModelImporterAvatarSetup.CreateFromThisModel;
+            Configure(src, AvatarModel);
+            var avatar = AssetDatabase.LoadAllAssetsAtPath(AvatarModel).OfType<Avatar>().FirstOrDefault();
+            if (!avatar || !avatar.isHuman) return "zombie_walk avatar is not a valid humanoid";
             foreach (var g in AssetDatabase.FindAssets("t:Model", new[] { ClipDir }))
             {
                 string p = AssetDatabase.GUIDToAssetPath(g);
-                string n = Path.GetFileNameWithoutExtension(p);
-                string role = Role(n);
+                if (p == AvatarModel) continue;
                 var mi = (ModelImporter)AssetImporter.GetAtPath(p);
                 mi.animationType = ModelImporterAnimationType.Human;
                 mi.avatarSetup = ModelImporterAvatarSetup.CopyFromOther;
-                mi.sourceAvatar = avatar; // Mixamo rigs share bone names, so the X Bot avatar fits them all
-                mi.importAnimation = true;
-                mi.materialImportMode = ModelImporterMaterialImportMode.None;
-                var clips = mi.defaultClipAnimations;
-                if (clips.Length == 0) { sb.AppendLine(n + ": no take"); continue; }
-                var c = clips[0];
-                c.name = n;
-                bool loop = role == "idle" || role == "walk";
-                c.loopTime = loop;
-                c.loopPose = loop;
-                // The mover places and turns the enemy; horizontal root motion is discarded (applyRootMotion off).
-                c.lockRootRotation = true; c.keepOriginalOrientation = true;
-                c.lockRootHeightY = role != "death"; c.keepOriginalPositionY = true; c.heightFromFeet = false;
-                c.lockRootPositionXZ = false; c.keepOriginalPositionXZ = false;
-                mi.clipAnimations = new[] { c };
-                mi.SaveAndReimport();
-                sb.AppendLine($"{n}: {role ?? "unused"}");
+                mi.sourceAvatar = avatar;
+                Configure(mi, p);
+                sb.AppendLine(Path.GetFileNameWithoutExtension(p));
             }
-            return sb.ToString();
+            return "imported " + sb.ToString().Trim().Replace("\n", ", ");
         }
 
-        static AnimationClip FindClip(string role)
+        static void Configure(ModelImporter mi, string path)
         {
-            if (!AssetDatabase.IsValidFolder(ClipDir)) return null;
-            return AssetDatabase.FindAssets("t:Model", new[] { ClipDir })
-                .Select(AssetDatabase.GUIDToAssetPath)
-                .Where(p => Role(Path.GetFileNameWithoutExtension(p)) == role)
-                .OrderBy(p => p)
-                .Select(p => AssetDatabase.LoadAllAssetsAtPath(p).OfType<AnimationClip>().FirstOrDefault(c => !c.name.StartsWith("__preview")))
-                .FirstOrDefault(c => c);
+            string n = Path.GetFileNameWithoutExtension(path);
+            mi.importAnimation = true;
+            mi.materialImportMode = ModelImporterMaterialImportMode.None;
+            var clips = mi.defaultClipAnimations;
+            if (clips.Length == 0) return;
+            var c = clips[0];
+            c.name = n;
+            bool loop = IsLoop(n);
+            c.loopTime = loop;
+            c.loopPose = loop;
+            // Like the player: rotation and height stay in the pose, horizontal root motion moves the zombie
+            // (ZombieAI applies it through the NavMeshAgent). The turn clip keeps its root rotation.
+            c.lockRootRotation = n != "zombie_turn_right"; c.keepOriginalOrientation = true;
+            c.lockRootHeightY = true; c.keepOriginalPositionY = true; c.heightFromFeet = false;
+            c.lockRootPositionXZ = false; c.keepOriginalPositionXZ = false;
+            mi.clipAnimations = new[] { c };
+            mi.SaveAndReimport();
         }
 
-        static AnimationClip Fallback(string name) =>
-            AssetDatabase.LoadAllAssetsAtPath($"{PlayerAnimationSetup.ClipDir}/{name}.fbx").OfType<AnimationClip>().FirstOrDefault(c => c.name == name);
-
-        /// <summary>Ground speed of the walk clip (m/s); 1 for in-place clips.</summary>
-        public static float WalkClipSpeed()
+        public static AnimationClip Clip(string name)
         {
-            var walk = FindClip("walk") ?? Fallback("walk forward");
-            float s = walk ? new Vector2(walk.averageSpeed.x, walk.averageSpeed.z).magnitude : 0f;
-            return s > 0.1f ? s : 1f;
+            var c = AssetDatabase.LoadAllAssetsAtPath($"{ClipDir}/{name}.fbx").OfType<AnimationClip>().FirstOrDefault(x => x.name == name);
+            if (!c) throw new System.Exception("missing clip " + name + " (run Survival > Enemies > Import Mixamo Zombie Clips)");
+            return c;
+        }
+
+        static float RootSpeed(string name) { var v = Clip(name).averageSpeed; return Mathf.Max(0.05f, new Vector2(v.x, v.z).magnitude); }
+
+        /// <summary>Ground speed of the walk clip at playback 1 (m/s).</summary>
+        public static float WalkClipSpeed() => RootSpeed("zombie_walk");
+        /// <summary>Ground speed of the run clip at playback 1 (m/s).</summary>
+        public static float RunClipSpeed() => RootSpeed("zombie_run");
+
+        static BlendTree Tree(AnimatorController ac, string name, params (string clip, float speed)[] kids)
+        {
+            var t = new BlendTree { name = name, blendType = BlendTreeType.Simple1D, blendParameter = "Speed",
+                useAutomaticThresholds = false, hideFlags = HideFlags.HideInHierarchy };
+            AssetDatabase.AddObjectToAsset(t, ac);
+            foreach (var k in kids) t.AddChild(Clip(k.clip), k.speed);
+            return t;
+        }
+
+        static AnimatorState State(AnimatorStateMachine sm, string name, Motion m, Vector2 pos, string tag, bool rate = false)
+        {
+            var s = sm.AddState(name, pos);
+            s.motion = m; s.tag = tag; s.iKOnFeet = tag != "Dead"; s.writeDefaultValues = true;
+            if (rate) { s.speedParameter = "MoveRate"; s.speedParameterActive = true; }
+            return s;
+        }
+
+        static AnimatorStateTransition To(AnimatorState a, AnimatorState b, float dur, float exitTime = -1f)
+        {
+            var t = a.AddTransition(b);
+            t.duration = dur; t.hasFixedDuration = true;
+            t.hasExitTime = exitTime >= 0f; if (exitTime >= 0f) t.exitTime = exitTime;
+            return t;
         }
 
         public static string BuildController()
         {
-            var idle = FindClip("idle") ?? Fallback("idle");
-            var walk = FindClip("walk") ?? Fallback("walk forward");
-            var attack = FindClip("attack");
-            var death = FindClip("death");
-            if (!idle || !walk) return "missing idle/walk clips";
-
-            AssetDatabase.DeleteAsset(ControllerPath);
-            var ac = AnimatorController.CreateAnimatorControllerAtPath(ControllerPath);
+            float walk = WalkClipSpeed(), run = RunClipSpeed();
+            var ac = PlayerAnimationSetup.FreshController(ControllerPath);
             ac.AddParameter("Speed", AnimatorControllerParameterType.Float);
-            ac.AddParameter("WalkRate", AnimatorControllerParameterType.Float);
-            ac.parameters = ac.parameters.Select(p => { if (p.name == "WalkRate") p.defaultFloat = 1f; return p; }).ToArray();
-            ac.AddParameter("Attack", AnimatorControllerParameterType.Trigger);
-            ac.AddParameter("Die", AnimatorControllerParameterType.Trigger);
+            ac.AddParameter("MoveRate", AnimatorControllerParameterType.Float);
+            ac.parameters = ac.parameters.Select(p => { if (p.name == "MoveRate") p.defaultFloat = 1f; return p; }).ToArray();
+            foreach (var b in new[] { "Hunting", "Investigating" }) ac.AddParameter(b, AnimatorControllerParameterType.Bool);
+            foreach (var t in new[] { "Alert", "Attack", "Hit", "Die" }) ac.AddParameter(t, AnimatorControllerParameterType.Trigger);
+            foreach (var i in new[] { "AttackIndex", "HitIndex", "DeathIndex" }) ac.AddParameter(i, AnimatorControllerParameterType.Int);
+            var If = AnimatorConditionMode.If; var IfNot = AnimatorConditionMode.IfNot;
 
             var sm = ac.layers[0].stateMachine;
-            var sIdle = sm.AddState("Idle", new Vector3(300, 0));
-            sIdle.motion = idle; sIdle.iKOnFeet = true;
-            var sWalk = sm.AddState("Walk", new Vector3(300, 120));
-            sWalk.motion = walk; sWalk.iKOnFeet = true;
-            sWalk.speedParameter = "WalkRate"; sWalk.speedParameterActive = true;
-            sm.defaultState = sIdle;
+            var calm = State(sm, "Calm", Tree(ac, "Calm", ("zombie_idle_standing", 0f), ("zombie_walk", walk)), new Vector2(300, 0), "Calm", true);
+            var investigate = State(sm, "Investigate", Tree(ac, "Investigate", ("zombie_idle_looking", 0f), ("zombie_walk_creeping", walk)), new Vector2(300, 120), "Calm", true);
+            var hunt = State(sm, "Hunt", Tree(ac, "Hunt", ("zombie_idle_alert", 0f), ("zombie_walk", walk), ("zombie_run", run)), new Vector2(700, 0), "Hunt", true);
+            var rise = State(sm, "AlertRise", Clip("zombie_alert_transition"), new Vector2(500, -140), "Alert");
+            var scream = State(sm, "Scream", Clip("zombie_scream"), new Vector2(700, -140), "Alert");
+            sm.defaultState = calm;
 
-            var t = sIdle.AddTransition(sWalk); t.hasExitTime = false; t.duration = 0.2f; t.AddCondition(AnimatorConditionMode.Greater, 0.15f, "Speed");
-            t = sWalk.AddTransition(sIdle); t.hasExitTime = false; t.duration = 0.25f; t.AddCondition(AnimatorConditionMode.Less, 0.08f, "Speed");
+            // Calm <-> Investigate <-> Hunt. The Alert trigger is listed first so it wins over Hunting.
+            foreach (var from in new[] { calm, investigate })
+            {
+                To(from, rise, 0.15f).AddCondition(If, 0, "Alert");
+                To(from, hunt, 0.3f).AddCondition(If, 0, "Hunting");
+            }
+            To(calm, investigate, 0.3f).AddCondition(If, 0, "Investigating");
+            To(investigate, calm, 0.3f).AddCondition(IfNot, 0, "Investigating");
+            To(hunt, calm, 0.4f).AddCondition(IfNot, 0, "Hunting");
+            To(rise, scream, 0.15f, 0.85f);
+            To(scream, hunt, 0.2f, 0.85f);
 
-            if (attack)
+            string[] attacks = { "zombie_attack_swipe", "zombie_attack_punch", "zombie_attack_headbutt" };
+            for (int i = 0; i < attacks.Length; i++)
             {
-                var s = sm.AddState("Attack", new Vector3(600, 0)); s.motion = attack;
-                var a = sm.AddAnyStateTransition(s); a.hasExitTime = false; a.duration = 0.1f; a.canTransitionToSelf = false; a.AddCondition(AnimatorConditionMode.If, 0, "Attack");
-                var back = s.AddTransition(sIdle); back.hasExitTime = true; back.exitTime = 0.9f; back.duration = 0.15f;
+                var s = State(sm, "Attack" + i, Clip(attacks[i]), new Vector2(1000, -140 + i * 70), "Attack");
+                var t = To(hunt, s, 0.1f); t.AddCondition(If, 0, "Attack"); t.AddCondition(AnimatorConditionMode.Equals, i, "AttackIndex");
+                To(s, hunt, 0.2f, 0.8f);
             }
-            if (death)
+            string[] hits = { "zombie_hit_flinch", "zombie_hit_stumble" };
+            for (int i = 0; i < hits.Length; i++)
             {
-                var s = sm.AddState("Death", new Vector3(600, 120)); s.motion = death;
-                var a = sm.AddAnyStateTransition(s); a.hasExitTime = false; a.duration = 0.1f; a.canTransitionToSelf = false; a.AddCondition(AnimatorConditionMode.If, 0, "Die");
+                var s = State(sm, "Hit" + i, Clip(hits[i]), new Vector2(1000, 100 + i * 70), "Hit");
+                var t = sm.AddAnyStateTransition(s); t.duration = 0.1f; t.canTransitionToSelf = true;
+                t.AddCondition(If, 0, "Hit"); t.AddCondition(AnimatorConditionMode.Equals, i, "HitIndex");
+                To(s, hunt, 0.25f, 0.75f);
             }
+            string[] deaths = { "zombie_death_back", "zombie_death_forward" };
+            for (int i = 0; i < deaths.Length; i++)
+            {
+                var s = State(sm, "Death" + i, Clip(deaths[i]), new Vector2(1000, 260 + i * 70), "Dead");
+                var t = sm.AddAnyStateTransition(s); t.duration = 0.1f; t.canTransitionToSelf = false;
+                t.AddCondition(If, 0, "Die"); t.AddCondition(AnimatorConditionMode.Equals, i, "DeathIndex");
+            }
+            EditorUtility.SetDirty(ac);
             AssetDatabase.SaveAssets();
-            return $"ZombieLocomotion: idle={idle.name} walk={walk.name} attack={(attack ? attack.name : "none")} death={(death ? death.name : "none")}";
+            return $"ZombieLocomotion: {sm.states.Length} states (walk {walk:F2} m/s, run {run:F2} m/s)";
+        }
+
+        [MenuItem("Survival/Enemies/Give Zombies AI")]
+        static void BrainMenu() => Debug.Log(AddBrains());
+
+        /// <summary>Puts a ZombieAI (root motion + NavMeshAgent) on every zombie under TestActors in the open scene.</summary>
+        public static string AddBrains()
+        {
+            if (Application.isPlaying) return "stop Play mode first";
+            var root = GameObject.Find("TestActors");
+            if (!root) return "no TestActors in the open scene";
+            var done = new System.Collections.Generic.List<string>();
+            foreach (Transform w in root.transform) { AddBrain(w); done.Add(w.name); }
+            UnityEditor.SceneManagement.EditorSceneManager.MarkSceneDirty(root.scene);
+            return "AI on: " + string.Join(", ", done);
+        }
+
+        /// <summary>NavMeshAgent (path only) + ZombieAI on an enemy root; a PatrolMover's waypoints become its wander route.</summary>
+        public static ZombieAI AddBrain(Transform root)
+        {
+            var agent = root.GetComponent<UnityEngine.AI.NavMeshAgent>();
+            if (!agent) agent = Undo.AddComponent<UnityEngine.AI.NavMeshAgent>(root.gameObject);
+            Undo.RecordObject(agent, "Zombie AI");
+            agent.radius = 0.3f; agent.height = 1.8f; agent.baseOffset = 0f;
+            agent.angularSpeed = 0f; agent.acceleration = 20f; agent.stoppingDistance = 0.3f;
+            agent.obstacleAvoidanceType = UnityEngine.AI.ObstacleAvoidanceType.LowQualityObstacleAvoidance;
+            var ai = root.GetComponent<ZombieAI>();
+            if (!ai) ai = Undo.AddComponent<ZombieAI>(root.gameObject);
+            Undo.RecordObject(ai, "Zombie AI");
+            ai.walkAnimSpeed = WalkClipSpeed();
+            ai.runAnimSpeed = RunClipSpeed();
+            var patrol = root.GetComponent<PatrolMover>();
+            if (patrol)
+            {
+                ai.waypoints = patrol.waypoints;
+                Undo.RecordObject(patrol, "Zombie AI");
+                patrol.enabled = false;
+            }
+            var drive = root.GetComponentInChildren<ZombieAnimator>();
+            if (drive) { Undo.RecordObject(drive, "Zombie AI"); drive.clipWalkSpeed = WalkClipSpeed(); }
+            var anim = root.GetComponentInChildren<Animator>();
+            if (anim)
+            {
+                Undo.RecordObject(anim, "Zombie AI");
+                anim.runtimeAnimatorController = AssetDatabase.LoadAssetAtPath<RuntimeAnimatorController>(ControllerPath);
+                anim.applyRootMotion = false;
+            }
+            return ai;
+        }
+
+        [MenuItem("Survival/Enemies/Bake NavMesh")]
+        static void BakeMenu() => Debug.Log(BakeNavMesh());
+
+        /// <summary>
+        /// Bakes the open scene's NavMesh for zombies (NavMeshSurface on a "NavMesh" object, from physics colliders,
+        /// skipping Ignore Raycast actors and fog markers). Agent: 0.25 m radius so 0.9 m doors stay passable.
+        /// Doors are left out of the bake and carve the NavMesh with a NavMeshObstacle instead, so a closed door
+        /// blocks the path and an open one lets it through. The data is saved next to the scene.
+        /// </summary>
+        public static string BakeNavMesh()
+        {
+            if (Application.isPlaying) return "stop Play mode first";
+            var settingsAsset = AssetDatabase.LoadAllAssetsAtPath("ProjectSettings/NavMeshAreas.asset").FirstOrDefault();
+            if (settingsAsset)
+            {
+                var so = new SerializedObject(settingsAsset);
+                var a = so.FindProperty("m_Settings").GetArrayElementAtIndex(0);
+                a.FindPropertyRelative("agentRadius").floatValue = 0.25f;
+                a.FindPropertyRelative("agentHeight").floatValue = 1.8f;
+                a.FindPropertyRelative("agentClimb").floatValue = 0.35f;
+                a.FindPropertyRelative("agentSlope").floatValue = 40f;
+                so.ApplyModifiedProperties();
+            }
+
+            int doors = 0;
+            foreach (var door in Object.FindObjectsByType<Door>(FindObjectsInactive.Include, FindObjectsSortMode.None))
+            {
+                var mod = door.GetComponent<Unity.AI.Navigation.NavMeshModifier>();
+                if (!mod) mod = Undo.AddComponent<Unity.AI.Navigation.NavMeshModifier>(door.gameObject);
+                mod.ignoreFromBuild = true;
+                foreach (var box in door.GetComponentsInChildren<BoxCollider>(true))
+                {
+                    if (box.isTrigger) continue;
+                    var ob = box.GetComponent<UnityEngine.AI.NavMeshObstacle>();
+                    if (!ob) ob = Undo.AddComponent<UnityEngine.AI.NavMeshObstacle>(box.gameObject);
+                    ob.shape = UnityEngine.AI.NavMeshObstacleShape.Box;
+                    ob.center = box.center; ob.size = box.size;
+                    ob.carving = true; ob.carveOnlyStationary = true;
+                    doors++;
+                }
+            }
+
+            var scene = UnityEngine.SceneManagement.SceneManager.GetActiveScene();
+            var go = GameObject.Find("NavMesh");
+            if (!go) { go = new GameObject("NavMesh"); Undo.RegisterCreatedObjectUndo(go, "NavMesh"); }
+            var surface = go.GetComponent<Unity.AI.Navigation.NavMeshSurface>();
+            if (!surface) surface = Undo.AddComponent<Unity.AI.Navigation.NavMeshSurface>(go);
+            surface.collectObjects = Unity.AI.Navigation.CollectObjects.All;
+            surface.useGeometry = UnityEngine.AI.NavMeshCollectGeometry.PhysicsColliders;
+            surface.layerMask = ~((1 << 2) | (1 << LayerMask.NameToLayer("FogMarkers")) | (1 << 5));
+            surface.agentTypeID = 0;
+            surface.BuildNavMesh();
+
+            string dir = Path.Combine(Path.GetDirectoryName(scene.path), scene.name).Replace("\\", "/");
+            if (!AssetDatabase.IsValidFolder(dir)) AssetDatabase.CreateFolder(Path.GetDirectoryName(scene.path), scene.name);
+            string assetPath = dir + "/NavMesh-Zombies.asset";
+            AssetDatabase.DeleteAsset(assetPath);
+            AssetDatabase.CreateAsset(surface.navMeshData, assetPath);
+            EditorUtility.SetDirty(surface);
+            UnityEditor.SceneManagement.EditorSceneManager.MarkSceneDirty(scene);
+            var tri = UnityEngine.AI.NavMesh.CalculateTriangulation();
+            return $"NavMesh baked: {tri.vertices.Length} verts, {doors} door obstacles, saved {assetPath}";
         }
 
         [MenuItem("Survival/Enemies/Turn Test Walkers Into Zombies")]
@@ -170,6 +318,7 @@ namespace Survival.EditorTools
                 if (w.name.StartsWith("Dummy_")) w.name = "Zombie_" + w.name.Substring(6);
                 var patrol = w.GetComponent<PatrolMover>();
                 if (patrol) { Undo.RecordObject(patrol, "Zombie model"); patrol.speed = 0.9f; }
+                AddBrain(w);
                 done.Add(w.name);
             }
             UnityEditor.SceneManagement.EditorSceneManager.MarkSceneDirty(root.scene);
@@ -209,6 +358,7 @@ namespace Survival.EditorTools
             var drive = model.AddComponent<ZombieAnimator>();
             drive.mover = root;
             drive.clipWalkSpeed = WalkClipSpeed();
+            anim.applyRootMotion = false; // ZombieAnimator forwards root motion to ZombieAI
             return model;
         }
     }

@@ -200,6 +200,7 @@ namespace Survival.EditorTools
                 var patrol = go.AddComponent<PatrolMover>();
                 patrol.waypoints = new[] { a, b };
                 patrol.speed = 0.9f; // shambling
+                ZombieSetup.AddBrain(go.transform); // root-motion NavMesh AI; the patrol becomes its wander route
                 var hide = go.AddComponent<FogHideable>();
                 hide.mode = FogHideable.Mode.Dynamic;
                 hide.checkHeight = 1.0f;
