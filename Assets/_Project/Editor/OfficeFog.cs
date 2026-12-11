@@ -161,11 +161,18 @@ namespace Survival.EditorTools
             foreach (var r in Object.FindObjectsByType<Renderer>(FindObjectsInactive.Include, FindObjectsSortMode.None))
                 if (r.name.Contains("_Glass") && r.gameObject.layer != GlassLayer) { r.gameObject.layer = GlassLayer; glass++; }
 
+            // Light decorations (balloons, bunting, posters) don't block sight: Ignore Raycast is left out of
+            // the fog's sight blockers but still collides with the player.
+            int decor = 0;
+            foreach (var c in Object.FindObjectsByType<Collider>(FindObjectsInactive.Include, FindObjectsSortMode.None))
+                if ((c.name.Contains("Balloon") || c.name.Contains("Bunting") || c.name.Contains("Poster") || c.name.Contains("Banner")) && c.gameObject.layer == 0)
+                { c.gameObject.layer = 2; decor++; }
+
             string actors = AddTestActors();
 
             EditorSceneManager.MarkSceneDirty(scene);
             EditorSceneManager.SaveScene(scene);
-            return $"{pass}; fog {fog.worldOrigin} size {fog.worldSize}; {glass} glass pieces moved to the Glass layer; {actors}";
+            return $"{pass}; fog {fog.worldOrigin} size {fog.worldSize}; {glass} glass pieces moved to the Glass layer; {decor} decorations see-through; {actors}";
         }
 
         /// <summary>

@@ -63,7 +63,10 @@ Shader "Hidden/Survival/FogScreen"
             {
                 const float maxBlock = 0.45;
                 float hit = FogWallHit(a);
-                float ground = saturate((hit + 0.02 - dist) / aaDist + 0.5);
+                // Surfaces turned toward the eye get 15 cm of slack, so a wall face stays lit behind
+                // something thin hanging on it; far faces get none.
+                float slack = solidOk ? 0.15 : 0.02;
+                float ground = saturate((hit + slack - dist) / aaDist + 0.5);
                 if (!solidOk || ground >= 1.0 || dist - hit > maxBlock) return ground;
                 if (FogFoot(xz) < 0.4) return ground;
                 float2 dir = d / max(dist, 1e-4);
