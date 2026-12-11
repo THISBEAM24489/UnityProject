@@ -101,6 +101,8 @@ Shader "Survival/FogLit"
             #pragma multi_compile_fragment _ _SCREEN_SPACE_OCCLUSION
             #pragma multi_compile _ LIGHTMAP_ON
             #pragma multi_compile _ DIRLIGHTMAP_COMBINED
+            #pragma multi_compile _ SHADOWS_SHADOWMASK
+            #pragma multi_compile _ LIGHTMAP_SHADOW_MIXING
             #pragma multi_compile_fragment _ _REFLECTION_PROBE_BLENDING
             #pragma multi_compile_fragment _ _REFLECTION_PROBE_BOX_PROJECTION
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
@@ -200,6 +202,7 @@ Shader "Survival/FogLit"
                 return float2(edge, grid);
             }
 
+            float4 _FogMap2;     // x = how much of the real (dimmed) scene shows through never-seen mist
             float4 _FogMap;      // x = remembered colour kept, y = remembered brightness, z = mist variation, w = 1 tactical map style
             float4 _FogMist;     // rgb = mist colour, a = drift speed
             float4 _FogOutline;  // rgb = remembered wall-top outline colour, a = soft edge width (m)
@@ -271,7 +274,13 @@ Shader "Survival/FogLit"
                 inputData.viewDirectionWS = GetWorldSpaceNormalizeViewDir(i.positionWS);
                 inputData.shadowCoord = TransformWorldToShadowCoord(i.positionWS);
                 inputData.normalizedScreenSpaceUV = screenUV;
+                #if defined(SHADOWS_SHADOWMASK) && defined(LIGHTMAP_ON)
+                inputData.shadowMask = SAMPLE_SHADOWMASK(i.lmUV);   // baked sun shadows of static geometry
+                #elif !defined(LIGHTMAP_ON)
+                inputData.shadowMask = unity_ProbesOcclusion;
+                #else
                 inputData.shadowMask = half4(1, 1, 1, 1);
+                #endif
                 #if defined(LIGHTMAP_ON)
                 inputData.bakedGI = SampleLightmap(i.lmUV, float2(0, 0), nLit);
                 #else
@@ -378,7 +387,7 @@ Shader "Survival/FogLit"
                         half3 mistCol = _FogMist.rgb * (1.0 + _FogMap.z * (mist * 2.0 - 1.0));
                         // Never seen: light daytime haze (darker than remembered); wall caps stay readable.
                         // Daytime haze: a light blue-grey veil with a faint hint of the layout.
-                        unseen = lerp(mistCol, dimmed * 0.6, 0.18);
+                        unseen = lerp(mistCol, dimmed * 0.75, _FogMap2.x);
                         unseen = lerp(unseen, _FogOutline.rgb * 0.75, wallTop * 0.7);
                     }
 

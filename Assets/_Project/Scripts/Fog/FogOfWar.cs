@@ -112,9 +112,11 @@ namespace Survival.Fog
 
         [Header("Tactical map")]
         [Tooltip("How much of their real colour remembered areas keep (0 = grey, 1 = full colour).")]
-        [Range(0f, 1f)] public float mapMemoryColour = 0.3f;
+        [Range(0f, 1f)] public float mapMemoryColour = 0.55f;
         [Tooltip("Brightness of remembered areas compared with in sight.")]
-        [Range(0f, 1f)] public float mapMemoryBrightness = 0.75f;
+        [Range(0f, 1f)] public float mapMemoryBrightness = 0.85f;
+        [Tooltip("How much of the real scene (dimmed) shows through the never-seen mist (0 = mist only).")]
+        [Range(0f, 1f)] public float mapUnseenScene = 0.45f;
         [Tooltip("Colour of the light outline on remembered wall tops.")]
         public Color mapWallOutline = new Color(0.85f, 0.87f, 0.9f);
         [Tooltip("Colour of the mist over never-seen areas.")]
@@ -471,6 +473,7 @@ namespace Survival.Fog
             Shader.SetGlobalVector("_FogBlue", new Vector4(paper.r, paper.g, paper.b, style == FogStyle.Blueprint ? 1f : 0f));
             Shader.SetGlobalVector("_FogBlue2", new Vector4(lines.r, lines.g, lines.b, blueprintGrid));
             var mist = mapMistColour.linear; var outline = mapWallOutline.linear;
+            Shader.SetGlobalVector("_FogMap2", new Vector4(mapUnseenScene, 0f, 0f, 0f));
             Shader.SetGlobalVector("_FogMap", new Vector4(mapMemoryColour, mapMemoryBrightness, mapMistVariation, style == FogStyle.TacticalMap ? 1f : 0f));
             Shader.SetGlobalVector("_FogMist", new Vector4(mist.r, mist.g, mist.b, mapMistSpeed));
             Shader.SetGlobalVector("_FogOutline", new Vector4(outline.r, outline.g, outline.b, Mathf.Max(0f, mapSoftEdge)));

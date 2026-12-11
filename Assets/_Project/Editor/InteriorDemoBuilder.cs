@@ -175,6 +175,7 @@ namespace Survival.EditorTools
             camGo.AddComponent<AudioListener>();
             var follow = camGo.AddComponent<IsoCameraFollow>();
             follow.target = player.transform;
+            follow.orthographicSize = 5.5f;   // a little closer than 6.5: more of the screen is lit art
             follow.Snap();
             camGo.AddComponent<OccluderFader>().target = player.transform;
             controller.cameraTransform = camGo.transform;
@@ -226,6 +227,9 @@ namespace Survival.EditorTools
             grade.sharedProfile = LookGradeProfile();
             var camData = camGo.GetComponent<UniversalAdditionalCameraData>() ?? camGo.AddComponent<UniversalAdditionalCameraData>();
             camData.renderPostProcessing = true;
+            camData.volumeTrigger = player.transform;   // indoor / outdoor grade follows the player, not the high camera
+            IndoorGrade(Rect.MinMaxRect(0f, 0f, 10.98f, 15.87f));
+            IndoorGrade(Rect.MinMaxRect(H2X, H2Z, H2X + 10.7f, H2Z + 6f));
             camData.renderShadows = true;
             camData.antialiasing = AntialiasingMode.FastApproximateAntialiasing;
 
@@ -712,6 +716,33 @@ namespace Survival.EditorTools
                     l.shadowNearPlane = 0.1f;
                 }
             }
+        }
+
+        /// <summary>Indoor grade inside a house footprint (blends in over 1 m at the walls): a little warmer
+        /// and softer than outside, with more bloom on bright windows, like the sample's indoor volumes.</summary>
+        static void IndoorGrade(Rect r)
+        {
+            var go = new GameObject("IndoorGrade");
+            go.layer = 2;
+            go.transform.position = new Vector3(r.center.x, 3f, r.center.y);
+            var box = go.AddComponent<BoxCollider>();
+            box.isTrigger = true;
+            box.size = new Vector3(r.width, 8f, r.height);
+            var v = go.AddComponent<Volume>();
+            v.isGlobal = false; v.blendDistance = 1f; v.priority = 10;
+            string path = Root + "/Settings/IndoorGrade.asset";
+            var p = AssetDatabase.LoadAssetAtPath<VolumeProfile>(path);
+            if (!p)
+            {
+                p = ScriptableObject.CreateInstance<VolumeProfile>();
+                AssetDatabase.CreateAsset(p, path);
+                var wb = p.Add<WhiteBalance>(true); wb.temperature.Override(8f);
+                var ca = p.Add<ColorAdjustments>(true); ca.postExposure.Override(0.6f); ca.contrast.Override(10f); ca.saturation.Override(10f);
+                var bl = p.Add<Bloom>(true); bl.threshold.Override(0.85f); bl.intensity.Override(0.6f); bl.scatter.Override(0.65f);
+                foreach (var c in p.components) AssetDatabase.AddObjectToAsset(c, p);
+                EditorUtility.SetDirty(p);
+            }
+            v.sharedProfile = p;
         }
 
         /// <summary>Gentle daytime grade: ACES tone mapping, brighter exposure, a little contrast and colour, soft bloom (no vignette).</summary>
