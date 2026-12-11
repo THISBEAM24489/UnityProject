@@ -145,10 +145,12 @@ namespace Survival.EditorTools
             // Night office: a dark blue-grey mist instead of InteriorTest's daytime haze.
             fog.mapMistColour = new Color(0.075f, 0.085f, 0.105f);
             fog.mapMistVariation = 0.18f;
-            fog.mapUnseenScene = 0.35f;
-            // Remembered rooms clearly grey and dark, so they never read as in sight (option C, 2026-12-11).
-            fog.mapMemoryColour = 0.1f;
-            fog.screenMemoryBrightness = 0.28f;
+            // Values the user tuned in Play mode and chose as the default (2026-12-11).
+            fog.mapUnseenScene = 0.66f;
+            fog.mapMemoryColour = 1f;
+            fog.mapMemoryBrightness = 1f;
+            fog.screenMemoryBrightness = 0.636f;
+            fog.screenUnseenBrightness = 1f;
             fog.mapWallOutline = new Color(0.55f, 0.58f, 0.62f);
 
             var markers = fog.gameObject.AddComponent<NoiseMarkers>();
