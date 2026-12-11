@@ -10,9 +10,9 @@ using UnityEngine.Rendering;
 namespace Survival.EditorTools
 {
     /// <summary>
-    /// Bakes a day and a night lighting set for OfficeLightTest and wires them into a DayNightLighting component.
-    /// Day: realtime sun, lamps and screens off, warm bright window light, daylight ambient.
-    /// Night: the OfficeRelight setup (moon, lamps, cool windows). The scene's own bake is left as night.
+    /// Bakes the office lighting set and wires it into a DayNightLighting component.
+    /// Night: the OfficeRelight setup (moon, lamps, cool windows). Day: the same bake, all lamps still on,
+    /// plus the warm realtime sun. (A separate bright day bake showed blotchy lightmap artifacts.)
     /// </summary>
     public static class OfficeDayNight
     {
@@ -22,8 +22,8 @@ namespace Survival.EditorTools
         static readonly Color DaySky = new Color(0.60f, 0.64f, 0.70f), DayEquator = new Color(0.52f, 0.49f, 0.45f), DayGround = new Color(0.32f, 0.28f, 0.24f);
         const float NightWindowIntensity = 2.5f, NightWindowTemp = 9000f, DayWindowIntensity = 6f, DayWindowTemp = 6500f;
 
-        [MenuItem("Survival/Office/Day-Night (bake both)")]
-        static async void Menu() { Debug.Log(Setup()); Debug.Log(await BakeDay()); Debug.Log(await BakeNight()); }
+        [MenuItem("Survival/Office/Day-Night (bake)")]
+        static async void Menu() { Debug.Log(Setup()); Debug.Log(await BakeNight()); }
 
         static GameObject Root(string name) => EditorSceneManager.GetActiveScene().GetRootGameObjects().FirstOrDefault(g => g.name == name);
 
@@ -37,7 +37,8 @@ namespace Survival.EditorTools
             dn.enabled = false;   // don't swap lighting while we bake
 
             dn.sun = Root("Lighting").transform.Find("Directional Light").GetComponent<Light>();
-            dn.nightOnly = new[] { "Moon", "CeilingLights", "PropLights" }.Select(n => rig.transform.Find(n)?.gameObject).Where(g => g).ToArray();
+            // Lamps stay on in both modes: day is the night bake plus the realtime sun.
+            dn.nightOnly = new GameObject[0];
             dn.reflectionProbes = rig.transform.Find("Probes").GetComponentsInChildren<ReflectionProbe>(true);
             dn.roomGradeVolumes = rig.transform.Find("RoomVolumes").GetComponentsInChildren<Volume>(true);
 
@@ -45,33 +46,11 @@ namespace Survival.EditorTools
             dn.night.ambientGround = RenderSettings.ambientGroundColor; dn.night.reflectionIntensity = RenderSettings.reflectionIntensity;
             dn.night.roomGradeWeight = 1f;
             dn.day.ambientSky = DaySky; dn.day.ambientEquator = DayEquator; dn.day.ambientGround = DayGround;
-            dn.day.reflectionIntensity = 0.8f; dn.day.roomGradeWeight = 0f;
+            dn.day.reflectionIntensity = 0.8f; dn.day.roomGradeWeight = 0.5f;
 
             EditorUtility.SetDirty(dn);
             EditorSceneManager.MarkSceneDirty(scene); EditorSceneManager.SaveScene(scene);
             return $"DayNight: sun {dn.sun.name}, {dn.nightOnly.Length} night groups, {dn.reflectionProbes.Length} reflection probes, {dn.roomGradeVolumes.Length} room volumes";
-        }
-
-        public static async Task<string> BakeDay()
-        {
-            var dn = Root("SampleRecipeLighting").GetComponent<DayNightLighting>();
-            dn.enabled = false;
-            ConfigureForBake(dn, day: true);
-            // Day bake keeps the roof and ceiling hidden, so sky light fills the rooms from above like the realtime sun.
-            // Warm, strong sun. Mixed + Baked Indirect: direct light and shadows stay realtime, its bounce light is baked into the day set.
-            dn.sun.transform.rotation = Quaternion.Euler(64f, 236.7f, 0f);
-            dn.sun.color = new Color(1f, 0.92f, 0.80f); dn.sun.intensity = 2f; dn.sun.bounceIntensity = 1f;
-            dn.sun.lightmapBakeType = LightmapBakeType.Mixed;
-            Lightmapping.lightingSettings.mixedBakeMode = MixedLightingMode.IndirectOnly;
-            EditorUtility.SetDirty(dn.sun); EditorUtility.SetDirty(Lightmapping.lightingSettings);
-            var started = System.DateTime.Now;
-            if (!Lightmapping.BakeAsync()) return "day bake did not start";
-            while (Lightmapping.isRunning) await Task.Delay(500);
-            string r = $"baked in {(System.DateTime.Now - started).TotalSeconds:F0} s";
-            Capture(dn.day, "OfficeDay");
-            ConfigureForBake(dn, day: false);
-            Save(dn);
-            return "day: " + r;
         }
 
         public static async Task<string> BakeNight()
@@ -81,6 +60,7 @@ namespace Survival.EditorTools
             ConfigureForBake(dn, day: false);
             string r = await OfficeRelight.Bake();
             Capture(dn.night, "OfficeNight");
+            ShareNightWithDay(dn);
             dn.mode = DayNightLighting.Mode.Night;
             dn.enabled = true;
             Save(dn);
@@ -127,6 +107,17 @@ namespace Survival.EditorTools
             var dn = Root("SampleRecipeLighting").GetComponent<DayNightLighting>();
             set.reflections = dn.reflectionProbes.Select(p => Copy<Texture>(p.bakedTexture)).ToArray();
             AssetDatabase.SaveAssets();
+        }
+
+        /// <summary>Day uses the night bake (all lamps on) with the realtime sun on top.</summary>
+        static void ShareNightWithDay(DayNightLighting dn)
+        {
+            var n = dn.night; var d = dn.day;
+            d.lightmapColor = n.lightmapColor; d.lightmapDir = n.lightmapDir; d.probeCoefficients = n.probeCoefficients; d.reflections = n.reflections;
+            d.ambientSky = n.ambientSky; d.ambientEquator = n.ambientEquator; d.ambientGround = n.ambientGround; d.reflectionIntensity = n.reflectionIntensity;
+            var s = dn.sun; s.lightmapBakeType = LightmapBakeType.Realtime; s.color = new Color(1f, 0.9f, 0.75f); s.intensity = 1.4f;
+            s.transform.rotation = Quaternion.Euler(64f, 236.7f, 0f);
+            EditorUtility.SetDirty(s);
         }
 
         static void Save(DayNightLighting dn)
