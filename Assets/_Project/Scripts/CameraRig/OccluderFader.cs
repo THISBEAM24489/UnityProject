@@ -113,6 +113,8 @@ namespace Survival.CameraRig
                     if (hit.collider.transform.IsChildOf(target)) continue;
                     if (hit.point.y < target.position.y + keepHeight && hit.collider.bounds.max.y < target.position.y + keepHeight)
                         continue; // low prop, never hides the body
+                    var proxy = hit.collider.GetComponent<Survival.World.VisualProxy>();
+                    if (proxy) { foreach (var pr in proxy.renderers) if (pr) _hitThisFrame.Add(pr); continue; }
                     var r = hit.collider.GetComponent<Renderer>();
                     if (r) _hitThisFrame.Add(r);
                 }

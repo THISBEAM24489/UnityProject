@@ -23,7 +23,11 @@ Material:
   m_LockedProperties: 
   m_SavedProperties:
     serializedVersion: 3
-    m_TexEnvs: []
+    m_TexEnvs:
+    - _BaseMap:
+        m_Texture: {fileID: 0}
+        m_Scale: {x: 1, y: 1}
+        m_Offset: {x: 0, y: 0}
     m_Ints: []
     m_Floats:
     - _Dissolve: 0
@@ -32,6 +36,7 @@ Material:
     - _FogIgnore: 0
     - _FogOverride: -1
     - _NoCut: 0
+    - _NoOutline: 0
     - _SeeThrough: 0
     - _SrcBlend: 1
     - _ZWrite: 1

@@ -29,3 +29,7 @@ sysinfo.txt
 .DS_Store
 .vscode/
 .idea/
+
+# Synty POLYGON packs (paid, ~290 MB): imported locally from the .unitypackage files, not in git
+/[Aa]ssets/Synty/
+/[Aa]ssets/Synty.meta

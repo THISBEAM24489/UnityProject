@@ -85,6 +85,7 @@ namespace Survival.EditorTools
             _player.SetFloat("_NoCut", 1f);
             _accent.SetFloat("_NoCut", 1f);
 
+            SyntyDresser.Begin();
             var scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
 
             var lightGo = new GameObject("Sun");
@@ -224,6 +225,7 @@ namespace Survival.EditorTools
             camData.renderShadows = true;
             camData.antialiasing = AntialiasingMode.FastApproximateAntialiasing;
 
+            BuildYards();
             BuildTestActors();
             interactor.prompt = BuildUI();
 
@@ -339,6 +341,81 @@ namespace Survival.EditorTools
             Solid("Wardrobe_2", 899, 1720, 1019, 1782, 2.0f, _furniture);
             // Rear porch
             Solid("PorchTable", 1000, 330, 1050, 380, 0.5f, _furniture);
+        }
+
+        // ---------------------------------------------------------------- yards (Synty Town art)
+
+        /// <summary>Gardens around both houses: fences and hedges on the lot edges, trees, bushes and
+        /// flowers, cars, bins, a mailbox and street lamps. World metres; house 1 spans x 0-10.9, z 0-15.9,
+        /// house 2 x 14-24.7, z 2-8 with its door to the north.</summary>
+        static void BuildYards()
+        {
+            if (!SyntyDresser.Available) return;
+            var yard = new GameObject("Yards").transform;
+            float x0 = -1.3f, x1 = WorldMaxX - 0.2f, z0 = -1.3f, z1 = WorldMaxZ - 0.3f;
+            // Lot edges: white picket fence on the street (south) side and the east, wood fence at the back, hedge on the west.
+            SyntyDresser.Run("SM_Env_Fence_White_Straight_01", yard, new Vector3(x0, 0, z0), new Vector3(x1, 0, z0), 2.5f);
+            SyntyDresser.Run("SM_Env_Fence_White_Straight_01", yard, new Vector3(x1, 0, z0), new Vector3(x1, 0, z1), 2.5f);
+            SyntyDresser.Run("SM_Env_Fence_Wood_Straight_01", yard, new Vector3(x0, 0, z1), new Vector3(16.4f, 0, z1), 2.5f);
+            SyntyDresser.Place("SM_Env_Fence_Wood_Gate_01", yard, new Vector3(17.2f, 0, z1), 0f);
+            SyntyDresser.Run("SM_Env_Fence_Wood_Straight_01", yard, new Vector3(18.0f, 0, z1), new Vector3(x1, 0, z1), 2.5f);
+            SyntyDresser.Run("SM_Env_Hedge_01", yard, new Vector3(-0.85f, 0, z0 + 0.3f), new Vector3(-0.85f, 0, z1 - 0.3f), 6.2f);
+
+            // Trees
+            SyntyDresser.Tree("SM_Env_Tree_01", yard, new Vector3(15.2f, 0, 15.6f), 20f);
+            SyntyDresser.Tree("SM_Env_Tree_03", yard, new Vector3(25.0f, 0, 15.8f), 110f);
+            SyntyDresser.Tree("SM_Env_Tree_01", yard, new Vector3(12.4f, 0, 16.3f), 200f, 0.85f);
+            SyntyDresser.Tree("SM_Env_Tree_02", yard, new Vector3(0.7f, 0, 0.4f), 0f, 1.2f);
+            SyntyDresser.Tree("SM_Env_Tree_02", yard, new Vector3(12.4f, 0, 1.0f), 60f, 1.3f);
+            SyntyDresser.Tree("SM_Env_Tree_Pine_01", yard, new Vector3(25.3f, 0, 9.6f), 0f, 0.8f);
+
+            // Bushes and flowers along the house fronts
+            string[] bushes = { "SM_Env_Bush_01", "SM_Env_Bush_02", "SM_Env_Bush_03", "SM_Env_Bush_04" };
+            float[] h2Front = { 14.8f, 19.4f, 21.2f, 23.0f, 24.3f };
+            for (int i = 0; i < h2Front.Length; i++)
+                SyntyDresser.Place(bushes[i % 4], yard, new Vector3(h2Front[i], 0, 8.75f), i * 70f, 0.6f);
+            for (int i = 0; i < 4; i++)
+                SyntyDresser.Place("SM_Env_FlowerPatch_0" + (1 + i % 3), yard, new Vector3(1.6f + i * 0.8f, 0, 1.7f), i * 40f);
+            SyntyDresser.Place("SM_Env_FlowerPatch_02", yard, new Vector3(15.6f, 0, 8.9f), 0f);
+            SyntyDresser.Place("SM_Env_FlowerPatch_03", yard, new Vector3(18.7f, 0, 8.9f), 0f);
+            SyntyDresser.Place(bushes[1], yard, new Vector3(6.0f, 0, -0.5f), 30f, 0.55f);
+            SyntyDresser.Place(bushes[3], yard, new Vector3(10.2f, 0, -0.5f), 120f, 0.55f);
+            SyntyDresser.Place(bushes[2], yard, new Vector3(13.2f, 0, 9.3f), 0f, 0.6f);
+
+            // Cars, bins, mailboxes, lamps and garden pieces
+            SyntyDresser.Place("SM_Veh_Pickup_01", yard, new Vector3(23.2f, 0, 12.6f), 10f, 1f, true);
+            SyntyDresser.Place("SM_Veh_Convertable_01", yard, new Vector3(20.0f, 0, 0.25f), 90f, 1f, true);
+            SyntyDresser.Place("SM_Prop_RubbishBin_01", yard, new Vector3(11.5f, 0, 8.8f), 90f, 1f, true);
+            SyntyDresser.Place("SM_Prop_RubbishBin_02", yard, new Vector3(11.5f, 0, 9.6f), 90f, 1f, true);
+            SyntyDresser.Place("SM_Prop_LetterBox_01", yard, new Vector3(5.5f, 0, -0.8f), 180f);
+            SyntyDresser.Place("SM_Prop_LetterBox_02", yard, new Vector3(18.6f, 0, 16.6f), 0f);
+            SyntyDresser.Place("SM_Prop_Streetlamp_01", yard, new Vector3(8.2f, 0, -0.9f), 180f, 1f, true);
+            SyntyDresser.Place("SM_Prop_Streetlamp_01", yard, new Vector3(24.5f, 0, -0.9f), 180f, 1f, true);
+            SyntyDresser.Place("SM_Prop_Trampoline_01", yard, new Vector3(20.4f, 0, 12.4f), 0f, 0.65f, true);
+            SyntyDresser.Place("SM_Prop_BirdBath_01", yard, new Vector3(21.4f, 0, 14.9f), 0f);
+            SyntyDresser.Place("SM_Env_Garden_Straight_01", yard, new Vector3(20.2f, 0, 16.4f), 90f);
+            SyntyDresser.Place("SM_Env_Garden_Straight_01", yard, new Vector3(22.8f, 0, 16.4f), 90f);
+            SyntyDresser.Place("SM_Env_Driveway_01", yard, new Vector3(23.2f, -0.03f, 12.6f), 0f);
+            SyntyDresser.Place("SM_Prop_WashingLine_01", yard, new Vector3(12.4f, 0, 12.4f), 90f);
+            SyntyDresser.Place("SM_Prop_Outdoor_Table_02", yard, new Vector3(15.0f, 0, 12.8f), 0f, 1f, true);
+            SyntyDresser.Place("SM_Prop_Deckchair_03", yard, new Vector3(15.0f, 0, 11.9f), 0f);
+            SyntyDresser.Place("SM_Prop_Deckchair_03", yard, new Vector3(15.0f, 0, 13.7f), 180f);
+            // Stepping-stone paths from the front doors
+            foreach (float z in new[] { 9.6f, 11.2f, 12.8f, 14.4f, 16.0f })
+                SyntyDresser.Place("SM_Env_PathBlock_01", yard, new Vector3(17.3f, -0.16f, z), 0f, 0.6f);
+            foreach (float z in new[] { 1.2f, -0.2f })
+                SyntyDresser.Place("SM_Env_PathBlock_01", yard, new Vector3(4.25f, -0.16f, z), 0f, 0.6f);
+            SyntyDresser.Place("SM_Prop_Flamingo_01", yard, new Vector3(16.0f, 0, 10.2f), 140f);
+            SyntyDresser.Place("SM_Env_Gardenbox_Double_01", yard, new Vector3(12.4f, 0, 5.5f), 90f, 1f, true);
+            SyntyDresser.Place("SM_Prop_HoseReel_01", yard, new Vector3(11.3f, 0, 6.8f), 90f);
+            SyntyDresser.Place("SM_Prop_Wheelbarrow_01", yard, new Vector3(13.3f, 0, 14.2f), 30f);
+            SyntyDresser.Place("SM_Prop_Doghouse_01", yard, new Vector3(25.2f, 0, 3.5f), -90f, 1f, true);
+            SyntyDresser.Place("SM_Prop_PetBowl_01", yard, new Vector3(24.6f, 0, 2.6f), 0f);
+            // Porch pots
+            SyntyDresser.Place("SM_Prop_PotPlant_05", yard, new Vector3(0.75f, 0, 3.5f), 0f);
+            SyntyDresser.Place("SM_Prop_PotPlant_04", yard, new Vector3(3.0f, 0, 3.5f), 0f);
+            SyntyDresser.Place("SM_Prop_PotPlant_05", yard, new Vector3(10.5f, 0, 12.8f), 0f);
+            SyntyDresser.Place("SM_Prop_FloorMat_01", yard, new Vector3(4.2f, 0.01f, 3.0f), 0f);
         }
 
         // ---------------------------------------------------------------- test actors
@@ -815,6 +892,7 @@ namespace Survival.EditorTools
                 new Vector3((X(x0) + X(x1)) * 0.5f, _baseY + h * 0.5f, (Z(y0) + Z(y1)) * 0.5f),
                 new Vector3(Mathf.Abs(X(x1) - X(x0)), h, Mathf.Abs(Z(y0) - Z(y1))), m);
             go.isStatic = true;
+            SyntyDresser.Dress(go, _baseY);
         }
 
         /// <summary>Horizontal wall (along X) at plan row py, from px x0 to x1, with door openings.</summary>

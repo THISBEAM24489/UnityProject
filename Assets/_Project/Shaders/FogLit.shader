@@ -16,7 +16,9 @@ Shader "Survival/FogLit"
     Properties
     {
         _BaseColor ("Color", Color) = (0.75, 0.75, 0.75, 1)
+        _BaseMap ("Texture (Synty atlas; white = flat colour)", 2D) = "white" {}
         [Toggle] _NoCut ("Never fade", Float) = 0
+        [Toggle] _NoOutline ("No wall-top outline (props)", Float) = 0
         [HideInInspector] _Fade ("Occluder fade", Range(0, 1)) = 0
         [HideInInspector] _Dissolve ("Storey dissolve", Range(0, 1)) = 0
         [HideInInspector] _FogOverride ("Building exterior fog (-1 = per pixel)", Float) = -1
@@ -37,7 +39,9 @@ Shader "Survival/FogLit"
 
         CBUFFER_START(UnityPerMaterial)
             half4 _BaseColor;
+            float4 _BaseMap_ST;
             float _NoCut;
+            float _NoOutline;
             float _Fade;         // 0..1, set per renderer by OccluderFader when it hides the player
             float _Dissolve;     // 0..1, set per renderer by LevelVisibility when a storey or roof is cut away
             float _FogOverride;  // >= 0: whole-building exterior value from BuildingExterior (1 lit, 0.3 remembered, 0 dark)
@@ -130,7 +134,7 @@ Shader "Survival/FogLit"
                 return los * max(cone, max(peri, near));
             }
 
-            struct Attributes { float4 positionOS : POSITION; float3 normalOS : NORMAL; };
+            struct Attributes { float4 positionOS : POSITION; float3 normalOS : NORMAL; float2 uv : TEXCOORD0; };
             struct Varyings
             {
                 float4 positionCS : SV_POSITION;
@@ -138,7 +142,9 @@ Shader "Survival/FogLit"
                 float3 normalWS   : TEXCOORD1;
                 float3 positionOS : TEXCOORD2;   // for blueprint edge lines on box shapes
                 float3 scaleOS    : TEXCOORD3;
+                float2 uv         : TEXCOORD4;
             };
+            TEXTURE2D(_BaseMap); SAMPLER(sampler_BaseMap);
 
             Varyings vert(Attributes i)
             {
@@ -148,6 +154,7 @@ Shader "Survival/FogLit"
                 o.positionWS = p.positionWS;
                 o.normalWS = TransformObjectToWorldNormal(i.normalOS);
                 o.positionOS = i.positionOS.xyz;
+                o.uv = TRANSFORM_TEX(i.uv, _BaseMap);
                 o.scaleOS = float3(length(UNITY_MATRIX_M._m00_m10_m20), length(UNITY_MATRIX_M._m01_m11_m21), length(UNITY_MATRIX_M._m02_m12_m22));
                 return o;
             }
@@ -227,7 +234,8 @@ Shader "Survival/FogLit"
                 Light light = GetMainLight(TransformWorldToShadowCoord(i.positionWS));
                 half ndlRef = dot(n, light.direction) * 0.5 + 0.5;
                 // Reference shading (independent of the lighting) for the grey look of unseen and remembered areas.
-                half3 refLit = _BaseColor.rgb * (0.35 + 0.75 * ndlRef * ndlRef);
+                half3 albedo = SAMPLE_TEXTURE2D(_BaseMap, sampler_BaseMap, i.uv).rgb * _BaseColor.rgb;
+                half3 refLit = albedo * (0.35 + 0.75 * ndlRef * ndlRef);
 
                 // Real lighting: sky ambient + sun (with shadows) + room lights (with local shadows).
                 float2 screenUV = GetNormalizedScreenSpaceUV(i.positionCS);
@@ -249,7 +257,7 @@ Shader "Survival/FogLit"
                     incoming += l.color * (l.distanceAttenuation * l.shadowAttenuation * saturate(dot(n, l.direction)) * aoDirect);
                 LIGHT_LOOP_END
                 #endif
-                half3 lit = _BaseColor.rgb * incoming;
+                half3 lit = albedo * incoming;
 
                 if (_FogEnabled > 0.5 && _FogIgnore < 0.5)
                 {
@@ -336,7 +344,7 @@ Shader "Survival/FogLit"
                         half wallSide = 1.0 - abs(n.y);
                         // Remembered: a washed-out, cool daylight version of the scene.
                         half3 faded = lerp(grey.xxx, refLit, _FogMap.x) * _FogMap.y * lerp(1.0, 0.7, wallSide) * half3(0.86, 0.94, 1.1);
-                        half wallTop = step(0.9, n.y) * step(_FogEdge.z + 1.2, i.positionWS.y) * step(i.positionWS.y, _FogEdge.z + 2.6); // wall tops of this storey only
+                        half wallTop = step(0.9, n.y) * step(_FogEdge.z + 1.2, i.positionWS.y) * step(i.positionWS.y, _FogEdge.z + 2.6) * (1 - _NoOutline); // wall tops of this storey only
                         memory = lerp(faded, _FogOutline.rgb, wallTop * 0.85);
                         half mist = Mist(i.positionWS.xz);
                         half3 mistCol = _FogMist.rgb * (1.0 + _FogMap.z * (mist * 2.0 - 1.0));
@@ -352,7 +360,7 @@ Shader "Survival/FogLit"
                         // tops; never seen = darker paper with faint lines and the grid only.
                         float2 bl = BlueprintLines(i, n);
                         half shade = n.y > 0.9 ? 1.0 : (abs(n.x) > abs(n.z) ? 0.86 : 0.76);   // tops, then two wall sides
-                        half wallTop = step(0.9, n.y) * step(_FogEdge.z + 1.2, i.positionWS.y) * step(i.positionWS.y, _FogEdge.z + 2.6);
+                        half wallTop = step(0.9, n.y) * step(_FogEdge.z + 1.2, i.positionWS.y) * step(i.positionWS.y, _FogEdge.z + 2.6) * (1 - _NoOutline);
                         half raised = step(0.9, n.y) * step(_FogEdge.z + 0.25, i.positionWS.y);
                         half3 paper = _FogBlue.rgb * shade * (1.0 + 0.35 * raised);
                         memory = lerp(paper, _FogBlue2.rgb, saturate(max(bl.x * 0.9, wallTop * 0.85) + bl.y * _FogBlue2.w));
