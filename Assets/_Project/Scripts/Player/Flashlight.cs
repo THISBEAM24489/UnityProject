@@ -150,15 +150,31 @@ namespace Survival.Player
             float target = 1f;
             if (closeDimming)
             {
-                float nearest = fullBrightDistance;
-                int n = Physics.RaycastNonAlloc(transform.position, transform.forward, Hits, fullBrightDistance, ~0, QueryTriggerInteraction.Ignore);
-                for (int i = 0; i < n; i++)
-                    if (Hits[i].collider.transform.root != _carrier.root && Hits[i].distance < nearest) nearest = Hits[i].distance;
+                // Sample the centre and a ring across the bright part of the cone, so a wall off to one side
+                // (walking along it) is caught too, not only a wall straight ahead.
+                float nearest = NearestHit(transform.forward);
+                // Two rings: the bright core, and near the outer edge (dimmer there, so its distance counts for more).
+                float inner = Mathf.Max(innerAngle, beamAngle * 0.6f) * 0.5f, outer = beamAngle * 0.45f;
+                for (int r = 0; r < 8; r++)
+                {
+                    var roll = transform.rotation * Quaternion.Euler(0f, 0f, r * 45f);
+                    nearest = Mathf.Min(nearest, NearestHit(roll * Quaternion.Euler(inner, 0f, 0f) * Vector3.forward));
+                    nearest = Mathf.Min(nearest, NearestHit(roll * Quaternion.Euler(outer, 0f, 0f) * Vector3.forward) * 1.5f);
+                }
                 float k = Mathf.Max(nearest, 0.1f) / fullBrightDistance;
                 target = Mathf.Clamp(k * k, 0.03f, 1f);
             }
             _dim = Mathf.Lerp(_dim, target, 1f - Mathf.Exp(-dimmingSpeed * Time.deltaTime));
             _light.intensity = intensity * _dim;
+        }
+
+        float NearestHit(Vector3 dir)
+        {
+            float nearest = fullBrightDistance;
+            int n = Physics.RaycastNonAlloc(transform.position, dir, Hits, fullBrightDistance, ~0, QueryTriggerInteraction.Ignore);
+            for (int i = 0; i < n; i++)
+                if (Hits[i].collider.transform.root != _carrier.root && Hits[i].distance < nearest) nearest = Hits[i].distance;
+            return nearest;
         }
 
         void OnEnable() => _toggle?.Enable();
