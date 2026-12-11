@@ -57,6 +57,14 @@ namespace Survival.Player
         /// <summary>Set by PlayerAnimator while it is ready to move the player with root motion.</summary>
         public bool RootMotionReceiver { get; set; }
         public bool RootMotionActive => useRootMotion && RootMotionReceiver && isActiveAndEnabled;
+        /// <summary>While true the player ignores move, sprint, aim and crouch input and keeps its facing (grabbed, dead).</summary>
+        public bool InputLocked { get; set; }
+
+        /// <summary>Moves the player by a world-space offset through the CharacterController (grab pull, knockback).</summary>
+        public void Push(Vector3 delta)
+        {
+            if (_cc && _cc.enabled) _cc.Move(delta);
+        }
         /// <summary>Sprint held while actually moving (and not aiming or crouching).</summary>
         public bool IsSprinting { get; private set; }
         /// <summary>Aim down sights held: right mouse, gamepad left trigger, or the mobile AIM button.</summary>
@@ -93,7 +101,7 @@ namespace Survival.Player
             _crouch.AddBinding("<Keyboard>/c");
             _crouch.AddBinding("<Keyboard>/leftCtrl");
             _crouch.AddBinding("<Gamepad>/buttonNorth");
-            _crouch.performed += _ => IsCrouching = !IsCrouching;
+            _crouch.performed += _ => { if (!InputLocked) IsCrouching = !IsCrouching; };
         }
 
         void OnEnable() { _move.Enable(); _sprint.Enable(); _aim.Enable(); _crouch.Enable(); }
@@ -109,7 +117,7 @@ namespace Survival.Player
         void Update()
         {
             float dt = Time.deltaTime;
-            Vector2 input = Vector2.ClampMagnitude(_move.ReadValue<Vector2>(), 1f);
+            Vector2 input = InputLocked ? Vector2.zero : Vector2.ClampMagnitude(_move.ReadValue<Vector2>(), 1f);
 
             // Camera-relative axes flattened onto the ground.
             Vector3 fwd = Vector3.forward;
@@ -122,8 +130,8 @@ namespace Survival.Player
             Vector3 right = Vector3.Cross(Vector3.up, fwd);
             Vector3 moveDir = fwd * input.y + right * input.x;
 
-            IsAiming = _aim.IsPressed();
-            bool wantSprint = !IsAiming && _sprint.IsPressed() && input.sqrMagnitude > 0.04f;
+            IsAiming = !InputLocked && _aim.IsPressed();
+            bool wantSprint = !InputLocked && !IsAiming && _sprint.IsPressed() && input.sqrMagnitude > 0.04f;
             if (wantSprint && IsCrouching) IsCrouching = false; // sprinting stands you up
             IsSprinting = wantSprint;
 
@@ -137,7 +145,7 @@ namespace Survival.Player
             if (!RootMotionActive) _cc.Move((_velocity + Vector3.up * _verticalSpeed) * dt);
 
             UpdateStance(dt);
-            UpdateFacing(moveDir, dt);
+            if (!InputLocked) UpdateFacing(moveDir, dt);
         }
 
         /// <summary>Moves the player by an animation's horizontal root motion plus gravity. Called from OnAnimatorMove.</summary>

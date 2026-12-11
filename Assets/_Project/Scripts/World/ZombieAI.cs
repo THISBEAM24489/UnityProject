@@ -55,9 +55,21 @@ namespace Survival.World
 
         [Header("Attack")]
         public float attackRange = 1.3f;
-        [Tooltip("Seconds into an attack when the blow lands (if the player is still in range).")]
-        public float attackHitTime = 0.9f;
+        [Tooltip("Damage of each attack: swipe, punch, headbutt.")]
+        public int[] attackDamage = { 15, 20, 25 };
+        [Tooltip("Seconds into each attack when the blow lands (from the clips' fastest hand / head movement).")]
+        public float[] attackHitTimes = { 1.0f, 1.2f, 1.3f };
         public float attackCooldown = 1f;
+
+        [Header("Headbutt grab")]
+        [Tooltip("The headbutt grabs the player: input locked, held in front of the zombie until the headbutt ends.")]
+        public bool headbuttGrabs = true;
+        [Tooltip("Largest distance at which the headbutt catches the player.")]
+        public float grabRange = 1.4f;
+        [Tooltip("Seconds into the headbutt when the hands close on the player.")]
+        public float grabStart = 0.35f;
+        [Tooltip("Seconds into the headbutt when the player is let go.")]
+        public float grabRelease = 2.1f;
 
         [Header("Movement (root motion)")]
         [Tooltip("Root speed of the walk clip at playback 1 (m/s). Set from the clip by the setup.")]
@@ -98,6 +110,9 @@ namespace Survival.World
         Animator _anim;
         Transform _player;
         IsoPlayerController _pc;
+        PlayerHealth _health;
+        int _attack;
+        bool _grabbing;
         Vector3 _home, _lastKnown, _goal;
         float _stateTime, _lastSeen = -99f, _nextAttack, _pause, _stepTimer, _hearTimer, _speed;
         int _wp, _wpDir = 1;
@@ -127,6 +142,7 @@ namespace Survival.World
         {
             _pc = FindFirstObjectByType<IsoPlayerController>();
             _player = _pc ? _pc.transform : null;
+            _health = _pc ? _pc.GetComponent<PlayerHealth>() : null;
             if (NavMesh.SamplePosition(transform.position, out var hit, 2f, NavMesh.AllAreas))
             {
                 _agent.Warp(hit.position);
@@ -155,6 +171,7 @@ namespace Survival.World
 
         void Enter(State s)
         {
+            if (_grabbing && s != State.Attack) ReleaseGrab();
             Current = s;
             _stateTime = 0f;
             if (!_anim) return;
@@ -184,7 +201,8 @@ namespace Survival.World
                 case State.Attack:
                     Stop();
                     _landed = false;
-                    _anim.SetInteger(AttackIndexId, UnityEngine.Random.Range(0, 3));
+                    _attack = UnityEngine.Random.Range(0, 3);
+                    _anim.SetInteger(AttackIndexId, _attack);
                     _anim.SetTrigger(AttackId);
                     break;
                 case State.Hit:
@@ -258,12 +276,22 @@ namespace Survival.World
 
                 case State.Attack:
                     if (_player) face = _player.position - transform.position;
-                    if (!_landed && _stateTime >= attackHitTime)
+                    float hitTime = attackHitTimes != null && _attack < attackHitTimes.Length ? attackHitTimes[_attack] : 1f;
+                    if (_attack == 2 && headbuttGrabs && !_grabbing && !_landed && _stateTime >= grabStart && _stateTime < grabStart + 0.2f
+                        && dist <= grabRange && _health && _health.BeginGrab(this, grabRelease - grabStart))
+                        _grabbing = true;
+                    if (!_landed && _stateTime >= hitTime)
                     {
                         _landed = true;
-                        if (dist <= attackRange + 0.4f) AttackLanded?.Invoke(this);
+                        if (_grabbing || dist <= attackRange + 0.4f)
+                        {
+                            int dmg = attackDamage != null && _attack < attackDamage.Length ? attackDamage[_attack] : 15;
+                            if (_health) _health.TakeDamage(dmg, transform.position);
+                            AttackLanded?.Invoke(this);
+                        }
                     }
-                    if (_stateTime > attackHitTime + 0.3f && _anim.GetCurrentAnimatorStateInfo(0).tagHash == HuntTag)
+                    if (_grabbing && _stateTime >= grabRelease) ReleaseGrab();
+                    if (_stateTime > hitTime + 0.3f && !_grabbing && _anim.GetCurrentAnimatorStateInfo(0).tagHash == HuntTag)
                     {
                         _nextAttack = Time.time + attackCooldown;
                         Enter(State.Chase);
@@ -359,9 +387,28 @@ namespace Survival.World
 
         static Vector3 Flat(Vector3 v) { v.y = 0f; return v; }
 
+        void ReleaseGrab()
+        {
+            _grabbing = false;
+            if (_health) _health.EndGrab(true);
+        }
+
+        /// <summary>Knocked off balance with no damage (the player broke free): stumbles back, then hunts again.</summary>
+        public void Stagger()
+        {
+            if (Current == State.Dead) return;
+            _grabbing = false; // the player already let go
+            _anim.SetInteger(HitIndexId, 1);
+            _anim.SetTrigger(HitId);
+            _nextAttack = Time.time + attackCooldown + 1.5f;
+            Enter(State.Hit);
+        }
+
+        bool PlayerDown => _health && _health.IsDead;
+
         bool CanSeePlayer()
         {
-            if (!_player) return false;
+            if (!_player || PlayerDown) return false;
             Vector3 eye = transform.position + Vector3.up * eyeHeight;
             Vector3 target = _player.position + Vector3.up * (_pc ? _pc.EyeHeight * 0.75f : 1.2f);
             Vector3 to = target - eye;
@@ -380,7 +427,7 @@ namespace Survival.World
         void ListenToPlayer(float dt)
         {
             _hearTimer -= dt;
-            if (_hearTimer > 0f || !_pc) return;
+            if (_hearTimer > 0f || !_pc || PlayerDown) return;
             _hearTimer = 0.25f;
             float moving = _pc.Velocity.magnitude;
             float r = moving < 0.3f ? 0f : _pc.IsSprinting ? hearSprint : _pc.IsCrouching ? hearCrouch : hearWalk;
@@ -390,7 +437,7 @@ namespace Survival.World
 
         void OnNoise(Vector3 pos, float radius, Transform source, Noise.Kind kind)
         {
-            if (Current == State.Dead || (source && source.GetComponentInParent<ZombieAI>())) return;
+            if (Current == State.Dead || PlayerDown || (source && source.GetComponentInParent<ZombieAI>())) return;
             if (Flat(pos - transform.position).magnitude > radius) return;
             Heard(pos);
         }

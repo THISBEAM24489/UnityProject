@@ -22,6 +22,27 @@ namespace Survival.EditorTools
         [MenuItem("Survival/Player Model/Import Mixamo Rifle Clips")]
         static void ImportMenu() => Debug.Log(ImportClips());
 
+        [MenuItem("Survival/Player Model/Add Health And HUD")]
+        static void HealthMenu() => Debug.Log(AddHealth());
+
+        /// <summary>PlayerHealth and its HUD on the player in the open scene (re-runnable).</summary>
+        public static string AddHealth()
+        {
+            if (Application.isPlaying) return "stop Play mode first";
+            var pc = Object.FindFirstObjectByType<Survival.Player.IsoPlayerController>();
+            if (!pc) return "no player in the open scene";
+            var h = pc.GetComponent<Survival.Player.PlayerHealth>();
+            if (!h) h = Undo.AddComponent<Survival.Player.PlayerHealth>(pc.gameObject);
+            var hud = pc.GetComponent<Survival.UI.PlayerHealthHUD>();
+            if (!hud) hud = Undo.AddComponent<Survival.UI.PlayerHealthHUD>(pc.gameObject);
+            hud.health = h;
+            UnityEditor.SceneManagement.EditorSceneManager.MarkSceneDirty(pc.gameObject.scene);
+            return $"health {h.maxHealth} HP + HUD on {pc.name}";
+        }
+
+        [MenuItem("Survival/Player Model/Import Reaction Clips")]
+        static void ReactionMenu() => Debug.Log(ImportReactionClips());
+
         [MenuItem("Survival/Player Model/Build Locomotion Controller")]
         static void BuildMenu() => Debug.Log(BuildController());
 
@@ -76,6 +97,57 @@ namespace Survival.EditorTools
         }
 
         public const string ControllerPath = "Assets/_Project/Animations/PlayerLocomotion.controller";
+        public const string ReactionDir = "Assets/_Project/Animations/Mixamo/Player";
+        public const string UpperBodyMaskPath = "Assets/_Project/Animations/PlayerUpperBody.mask";
+
+        /// <summary>
+        /// Player reaction clips (Mixamo, X Bot rig) in <see cref="ReactionDir"/>: player_grabbed_bitten (held by a
+        /// zombie) and player_hit_rifle (upper-body flinch). Humanoid with the X Bot avatar, played in place.
+        /// </summary>
+        public static string ImportReactionClips()
+        {
+            var avatar = AssetDatabase.LoadAllAssetsAtPath(AvatarModel).OfType<Avatar>().FirstOrDefault();
+            if (!avatar) return "run Import Mixamo Rifle Clips first";
+            var sb = new StringBuilder();
+            foreach (var g in AssetDatabase.FindAssets("t:Model", new[] { ReactionDir }))
+            {
+                string p = AssetDatabase.GUIDToAssetPath(g);
+                string n = Path.GetFileNameWithoutExtension(p);
+                var mi = (ModelImporter)AssetImporter.GetAtPath(p);
+                mi.animationType = ModelImporterAnimationType.Human;
+                mi.avatarSetup = ModelImporterAvatarSetup.CopyFromOther;
+                mi.sourceAvatar = avatar;
+                mi.materialImportMode = ModelImporterMaterialImportMode.None;
+                mi.importAnimation = true;
+                var c = mi.defaultClipAnimations[0];
+                c.name = n; c.loopTime = false; c.loopPose = false;
+                c.lockRootRotation = true; c.keepOriginalOrientation = true;
+                c.lockRootHeightY = true; c.keepOriginalPositionY = true;
+                c.lockRootPositionXZ = true; c.keepOriginalPositionXZ = true; // in place: the grab holds the player, a hit must not shove
+                mi.clipAnimations = new[] { c };
+                mi.SaveAndReimport();
+                sb.Append(n).Append(' ');
+            }
+            return "reactions: " + sb;
+        }
+
+        static AnimationClip OptionalClip(string path, string name) =>
+            AssetDatabase.LoadAllAssetsAtPath(path).OfType<AnimationClip>().FirstOrDefault(x => x.name == name);
+
+        static AvatarMask UpperBodyMask()
+        {
+            var mask = AssetDatabase.LoadAssetAtPath<AvatarMask>(UpperBodyMaskPath);
+            if (!mask) { mask = new AvatarMask(); AssetDatabase.CreateAsset(mask, UpperBodyMaskPath); }
+            for (var part = AvatarMaskBodyPart.Root; part < AvatarMaskBodyPart.LastBodyPart; part++)
+            {
+                bool upper = part == AvatarMaskBodyPart.Body || part == AvatarMaskBodyPart.Head
+                    || part == AvatarMaskBodyPart.LeftArm || part == AvatarMaskBodyPart.RightArm
+                    || part == AvatarMaskBodyPart.LeftFingers || part == AvatarMaskBodyPart.RightFingers;
+                mask.SetHumanoidBodyPartActive(part, upper);
+            }
+            EditorUtility.SetDirty(mask);
+            return mask;
+        }
         static readonly string[] Dirs = { "forward", "forward right", "right", "backward right", "backward", "backward left", "left", "forward left" };
 
         static AnimationClip Clip(string name)
@@ -152,6 +224,8 @@ namespace Survival.EditorTools
             ac.AddParameter("Jump", AnimatorControllerParameterType.Trigger);
             ac.AddParameter("Die", AnimatorControllerParameterType.Trigger);
             ac.AddParameter("DeathIndex", AnimatorControllerParameterType.Int);
+            ac.AddParameter("Grabbed", AnimatorControllerParameterType.Bool);
+            ac.AddParameter("Hit", AnimatorControllerParameterType.Trigger);
 
             var sm = ac.layers[0].stateMachine;
             var stand = State(sm, "Stand", Tree(ac, "Stand", "idle", "walk", "run", "sprint"), new Vector2(300, 0));
@@ -215,9 +289,37 @@ namespace Survival.EditorTools
                 t.duration = 0.15f; t.canTransitionToSelf = false;
             }
 
+            // Grabbed by a zombie: the bite/struggle clip (idle until it is imported), held until Grabbed clears.
+            var bitten = OptionalClip($"{ReactionDir}/player_grabbed_bitten.fbx", "player_grabbed_bitten");
+            var grab = State(sm, "Grabbed", bitten ? (Motion)bitten : Clip("idle"), new Vector2(1200, 300), "Grabbed");
+            grab.speed = 1.5f; // the 4 s clip over the ~2 s headbutt hold
+            var gt = sm.AddAnyStateTransition(grab); gt.AddCondition(C, 0, "Grabbed"); gt.duration = 0.12f; gt.canTransitionToSelf = false;
+            To(grab, stand, 0.25f, (N, 0, "Grabbed"), (N, 0, "Crouch"));
+            To(grab, crouch, 0.25f, (N, 0, "Grabbed"), (C, 0, "Crouch"));
+
+            // Upper-body hit flinch on its own layer, so the legs keep moving.
+            var hitClip = OptionalClip($"{ReactionDir}/player_hit_rifle.fbx", "player_hit_rifle");
+            if (hitClip)
+            {
+                var upper = new AnimatorStateMachine { name = "UpperBodyHit", hideFlags = HideFlags.HideInHierarchy };
+                AssetDatabase.AddObjectToAsset(upper, ac);
+                var empty = upper.AddState("Empty", new Vector2(300, 0));
+                empty.writeDefaultValues = true;
+                var hit = upper.AddState("HitReact", new Vector2(300, 120));
+                hit.motion = hitClip; hit.speed = 1.4f; hit.writeDefaultValues = true;
+                upper.defaultState = empty;
+                var ht = empty.AddTransition(hit); ht.hasExitTime = false; ht.duration = 0.08f; ht.AddCondition(C, 0, "Hit");
+                var again = hit.AddTransition(hit); again.hasExitTime = false; again.duration = 0.08f; again.AddCondition(C, 0, "Hit");
+                var back = hit.AddTransition(empty); back.hasExitTime = true; back.exitTime = 0.7f; back.duration = 0.3f;
+                var layers = ac.layers.ToList();
+                layers.Add(new AnimatorControllerLayer { name = "UpperBodyHit", stateMachine = upper, defaultWeight = 1f,
+                    avatarMask = UpperBodyMask(), blendingMode = AnimatorLayerBlendingMode.Override });
+                ac.layers = layers.ToArray();
+            }
+
             EditorUtility.SetDirty(ac);
             AssetDatabase.SaveAssets();
-            return $"{ControllerPath}: {sm.states.Length} states, {ac.parameters.Length} params";
+            return $"{ControllerPath}: {sm.states.Length} states, {ac.parameters.Length} params, grab={(bitten ? bitten.name : "idle stand-in")}, hit layer={(hitClip ? "yes" : "no clip")}";
         }
 
         public static string Info()
