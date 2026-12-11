@@ -59,7 +59,11 @@ one derived from the scene name. Keep the office working: run the office menu it
 6. **Flashlight and beam.** Add the flashlight to the player and the beam. Keep shadow strength **1** (0.9 let 10%
    of the light through every wall), wall clearance 0.32, close dimming 1.5 m.
 7. **Doors.** Hinge the doors, then `AddDoorShadowBlockers()` so light doesn't leak round the door edges.
-8. **Check** (below), then log the work and commit locally. Never push without the user's yes.
+8. **Fog of war.** Survival > Office > Fog of war (`Editor/OfficeFog.cs`): a `FogOfWar` with `screenSpace` on, drawn by the
+   `FogOfWarScreen` full-screen pass on `PC_Renderer` (`Shaders/FogScreen.shader`), so it works over Synty materials and
+   leaves the lit look untouched in sight. Window glass goes on the Glass layer (see-through). Gameplay grid 0.25 m,
+   interlace 3 for open plans (about 1 ms CPU). FogLit materials stop drawing their own fog in this mode.
+9. **Check** (below), then log the work and commit locally. Never push without the user's yes.
 
 ## Lessons that cost time on the office
 

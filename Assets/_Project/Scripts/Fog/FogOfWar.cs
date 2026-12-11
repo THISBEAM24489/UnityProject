@@ -128,6 +128,18 @@ namespace Survival.Fog
         [Tooltip("Width of the soft edge at the sides of wall shadows and doorways (m). Visual only.")]
         public float mapSoftEdge = 0.5f;
 
+        [Header("Screen-space fog (any material)")]
+        [Tooltip("Draw the fog as a full-screen pass over the finished image instead of inside the Survival/FogLit material, so it works with any material (Synty shader graphs, URP Lit). Needs the FogOfWarScreen pass on the renderer (Survival > Fog > Add screen-space pass). Tactical map look only.")]
+        public bool screenSpace;
+        [Tooltip("Screen-space: brightness of remembered areas compared with the lit scene.")]
+        [Range(0f, 1f)] public float screenMemoryBrightness = 0.5f;
+        [Tooltip("Screen-space: brightness of the grey layout hint under the never-seen mist.")]
+        [Range(0f, 1f)] public float screenUnseenBrightness = 0.35f;
+        [Tooltip("Screen-space: strength of the light outline on wall tops.")]
+        [Range(0f, 1f)] public float screenWallOutline = 0.6f;
+        [Tooltip("Screen-space: height of the walls above the floor (m), so their tops get the outline.")]
+        public float screenWallHeight = 3f;
+
         [Header("Blueprint")]
         [Tooltip("Paper colour of the blueprint (remembered floors; never seen is darker).")]
         public Color blueprintPaper = new Color(0.16f, 0.36f, 0.62f);
@@ -177,6 +189,8 @@ namespace Survival.Fog
         static readonly int FogMemPrevId = Shader.PropertyToID("_FogMemPrev");
         static readonly int FogMemParamsId = Shader.PropertyToID("_FogMemParams");
         static readonly int MemPassId = Shader.PropertyToID("_MemPass");
+        static readonly int FogScreenId = Shader.PropertyToID("_FogScreen");
+        static readonly int FogScreenLookId = Shader.PropertyToID("_FogScreenLook");
 
         /// <summary>Memory of one storey.</summary>
         class FloorMem
@@ -284,7 +298,9 @@ namespace Survival.Fog
 
             Shader.SetGlobalVector(FogParamsId, new Vector4(worldOrigin.x, worldOrigin.y,
                 1f / (_w * cellSize), 1f / (_h * cellSize)));
-            Shader.SetGlobalFloat(FogEnabledId, 1f);
+            // Screen-space mode: the full-screen pass draws the fog, so FogLit materials must not draw it too.
+            Shader.SetGlobalFloat(FogEnabledId, screenSpace ? 0f : 1f);
+            Shader.SetGlobalFloat(FogScreenId, screenSpace ? 1f : 0f);
             _curCone = coneAngle;
             _curRadius = viewRadius;
             _facingInit = false;
@@ -413,6 +429,7 @@ namespace Survival.Fog
         void OnDisable()
         {
             Shader.SetGlobalFloat(FogEnabledId, 0f);
+            Shader.SetGlobalFloat(FogScreenId, 0f);
             if (_mem != null) foreach (var m in _mem) if (m.tex) Destroy(m.tex);
             if (_raysTex) Destroy(_raysTex);
             if (_recentTex) Destroy(_recentTex);
@@ -478,6 +495,8 @@ namespace Survival.Fog
             Shader.SetGlobalVector("_FogMist", new Vector4(mist.r, mist.g, mist.b, mapMistSpeed));
             Shader.SetGlobalVector("_FogOutline", new Vector4(outline.r, outline.g, outline.b, Mathf.Max(0f, mapSoftEdge)));
             Shader.SetGlobalVector("_FogHaze2", new Vector4(hazeMemoryDetail, hazeUnseenDetail, 0f, 0f));
+            Shader.SetGlobalVector(FogScreenLookId, new Vector4(screenMemoryBrightness, screenUnseenBrightness, screenWallOutline, screenWallHeight));
+            Shader.SetGlobalFloat(FogScreenId, screenSpace && _gpu ? 1f : 0f);   // the screen pass needs the GPU vision map
 
             if (_gpu) RenderVision(eye);
             if (!_gpu || !_faceValid) { CastRays(eye); _losDx = _losDz = 0f; }
