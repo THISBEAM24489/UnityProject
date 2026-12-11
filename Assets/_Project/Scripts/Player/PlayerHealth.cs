@@ -44,6 +44,8 @@ namespace Survival.Player
         public float knockbackTime = 0.8f;
         [Tooltip("Seconds input stays locked by a stagger in open space.")]
         public float staggerLockTime = 1.1f;
+        [Tooltip("Seconds resting with the shoulders against the wall after the wall hit, before standing up.")]
+        public float wallLeanTime = 0.7f;
         [Tooltip("Seconds to slide the player's back flush against the obstacle it hit.")]
         public float wallSnapTime = 0.1f;
         [Tooltip("Seconds slumped against the wall, dazed, after a hard hit.")]
@@ -74,7 +76,7 @@ namespace Survival.Player
         public event Action<Vector3> WallHit;
 
         // Recover: the animator is blending back to standing; input stays locked until it is there.
-        enum Knock { None = 0, Stagger = 1, Impact = 2, Slump = 3, Recover = 4 }
+        enum Knock { None = 0, Stagger = 1, Impact = 2, Slump = 3, Recover = 4, Lean = 5 }
         Knock _kb;
         float _kbT, _kbDist, _kbDone;
         bool _kbHard, _grabHurt;
@@ -277,7 +279,7 @@ namespace Survival.Player
         {
             _kb = k;
             _kbT = 0f;
-            if (_anim) _anim.SetInteger(KnockId, k == Knock.Recover ? 0 : (int)k);
+            if (_anim) _anim.SetInteger(KnockId, k == Knock.Recover ? 0 : (int)k); // Lean = 5
         }
 
         void UpdateKnockback(float dt)
@@ -308,7 +310,14 @@ namespace Survival.Player
                 case Knock.Impact:
                     UpdateSnap();
                     // Control only comes back once the whole wall-hit clip has played.
-                    if (_anim ? StateDone(ImpactState) || _kbT > 4f : _kbT >= 1.7f) SetKnock(Knock.Recover);
+                    if (!_anim) { if (_kbT >= 1.7f) SetKnock(Knock.Recover); break; }
+                    // After the hit clip: rest against the wall (if the controller has that state), then stand up.
+                    if (StateAt(ImpactState, 0.85f) || _kbT > 5f)
+                        SetKnock(wallLeanTime > 0f && _anim.HasState(0, LeanState) ? Knock.Lean : Knock.Recover);
+                    break;
+                case Knock.Lean:
+                    UpdateSnap();
+                    if (_kbT >= wallLeanTime + 0.3f) SetKnock(Knock.Recover); // + the blend into the lean
                     break;
                 case Knock.Slump:
                     UpdateSnap();
@@ -361,7 +370,14 @@ namespace Survival.Player
         }
 
         static readonly int ImpactState = Animator.StringToHash("WallImpact");
+        static readonly int LeanState = Animator.StringToHash("WallLean");
         static readonly int KnockbackTag = Animator.StringToHash("Knockback");
+
+        bool StateAt(int state, float normalized)
+        {
+            var st = _anim.GetCurrentAnimatorStateInfo(0);
+            return st.shortNameHash == state && !_anim.IsInTransition(0) && st.normalizedTime >= normalized;
+        }
 
         bool StateDone(int state)
         {

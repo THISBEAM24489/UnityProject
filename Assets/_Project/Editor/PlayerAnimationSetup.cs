@@ -319,7 +319,11 @@ namespace Survival.EditorTools
 
             // Knockback (PlayerHealth sets Knock: 1 stagger, 2 back into a wall, 3 slumped dazed against it, 0 done).
             ac.AddParameter("Knock", AnimatorControllerParameterType.Int);
-            var knocks = new[] { ("Stagger", "player_knockback_stagger", 1, 0.1f, 0.3f), ("WallImpact", "player_wall_impact", 2, 0.08f, 0.3f), ("WallSlump", "player_wall_slump_dazed", 3, 0.35f, 0.5f) };
+            // Wall hit: "Small Hit Reaction From The Front" (rocks back into the wall without stepping) when imported;
+            // the older "Large Hit Reaction From The Back" stumbles forward off the wall.
+            string wallHit = OptionalClip($"{ReactionDir}/player_wallhit_small_front.fbx", "player_wallhit_small_front") ? "player_wallhit_small_front" : "player_wall_impact";
+            var knocks = new[] { ("Stagger", "player_knockback_stagger", 1, 0.1f, 0.3f), ("WallImpact", wallHit, 2, 0.08f, 0.3f), ("WallSlump", "player_wall_slump_dazed", 3, 0.35f, 0.5f) };
+            AnimatorState wallImpact = null;
             for (int i = 0; i < knocks.Length; i++)
             {
                 var (name, clipName, value, inDur, outDur) = knocks[i];
@@ -331,6 +335,18 @@ namespace Survival.EditorTools
                 t.AddCondition(AnimatorConditionMode.Equals, value, "Knock");
                 To(s, stand, outDur, (AnimatorConditionMode.Equals, 0, "Knock"), (N, 0, "Crouch"));
                 To(s, crouch, outDur, (AnimatorConditionMode.Equals, 0, "Knock"), (C, 0, "Crouch"));
+                if (name == "WallImpact") wallImpact = s;
+            }
+
+            // After the hit, a short rest with the shoulders against the wall (PlayerHealth decides how long).
+            var lean = OptionalClip($"{ReactionDir}/player_wall_lean.fbx", "player_wall_lean");
+            if (wallImpact && lean)
+            {
+                var ls = State(sm, "WallLean", lean, new Vector2(1450, 450), "Knockback");
+                var t = sm.AddAnyStateTransition(ls); t.duration = 0.3f; t.canTransitionToSelf = false;
+                t.AddCondition(AnimatorConditionMode.Equals, 5, "Knock"); // PlayerHealth: Knock 5 = resting against the wall
+                To(ls, stand, 0.4f, (AnimatorConditionMode.Equals, 0, "Knock"), (N, 0, "Crouch"));
+                To(ls, crouch, 0.4f, (AnimatorConditionMode.Equals, 0, "Knock"), (C, 0, "Crouch"));
             }
 
             // Upper-body hit flinch on its own layer, so the legs keep moving.
