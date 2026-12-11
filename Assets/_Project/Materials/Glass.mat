@@ -34,6 +34,7 @@ Material:
     - _Fade: 0
     - _FogOverride: -1
     - _NoCut: 1
+    - _SeeThrough: 0
     - _SrcBlend: 5
     - _ZWrite: 0
     m_Colors:

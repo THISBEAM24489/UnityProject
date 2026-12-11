@@ -20,6 +20,7 @@ Shader "Survival/FogLit"
         [HideInInspector] _Fade ("Occluder fade", Range(0, 1)) = 0
         [HideInInspector] _Dissolve ("Storey dissolve", Range(0, 1)) = 0
         [HideInInspector] _FogOverride ("Building exterior fog (-1 = per pixel)", Float) = -1
+        [HideInInspector] _SeeThrough ("See-through copy (set by OccluderFader)", Float) = 0
         [Enum(UnityEngine.Rendering.BlendMode)] _SrcBlend ("Src blend (glass: SrcAlpha)", Float) = 1
         [Enum(UnityEngine.Rendering.BlendMode)] _DstBlend ("Dst blend (glass: OneMinusSrcAlpha)", Float) = 0
         [Toggle] _ZWrite ("Depth write (off for glass)", Float) = 1
@@ -38,21 +39,22 @@ Shader "Survival/FogLit"
             float _Fade;         // 0..1, set per renderer by OccluderFader when it hides the player
             float _Dissolve;     // 0..1, set per renderer by LevelVisibility when a storey or roof is cut away
             float _FogOverride;  // >= 0: whole-building exterior value from BuildingExterior (1 lit, 0.3 remembered, 0 dark)
+            float _SeeThrough;   // 1 on the transparent copy OccluderFader swaps in: fade with alpha instead of dither
         CBUFFER_END
 
         float _CutEnabled;
         float4 _CutCenter;   // xyz = player position
         float4 _CutParams;   // xy = camera forward (XZ, normalized), z = fade radius, w = keep height
 
-        // Soft see-through for occluders: a screen-space dither removes a growing share of pixels
-        // near the player, so the wall reads as a ghost instead of being cut with a hard edge.
-        void ApplyOccluderFade(float3 positionWS, float4 positionCS)
+        // Soft see-through for occluders near the player. On the transparent copy (_SeeThrough) the
+        // returned amount becomes alpha (smooth); on the normal material it is a screen-space dither.
+        float ApplyOccluderFade(float3 positionWS, float4 positionCS)
         {
             const float bayer[16] = { 0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5 };
             uint2 px = uint2(positionCS.xy) % 4;
             float threshold = (bayer[px.y * 4 + px.x] + 0.5) / 16.0;
             clip(threshold - _Dissolve - 1e-4 + step(_Dissolve, 0.0)); // storey cut-away (dithered dissolve)
-            if (_CutEnabled < 0.5 || _NoCut > 0.5 || _Fade <= 0.001) return;
+            if (_CutEnabled < 0.5 || _NoCut > 0.5 || _Fade <= 0.001) return 0;
 
             float2 d = positionWS.xz - _CutCenter.xz;
             float along = dot(d, _CutParams.xy);              // < 0 = camera side of the player
@@ -61,7 +63,8 @@ Shader "Survival/FogLit"
             float radialMask = 1.0 - smoothstep(_CutParams.z * 0.6, _CutParams.z, side);
             float frontMask = 1.0 - smoothstep(0.2, 0.8, along);
             float amount = _Fade * heightMask * radialMask * frontMask;
-            clip(threshold - amount);
+            if (_SeeThrough < 0.5) clip(threshold - amount);
+            return amount;
         }
         ENDHLSL
 
@@ -141,9 +144,51 @@ Shader "Survival/FogLit"
                 return o;
             }
 
+            float4 _FogMap;      // x = remembered colour kept, y = remembered brightness, z = mist variation, w = 1 tactical map style
+            float4 _FogMist;     // rgb = mist colour, a = drift speed
+            float4 _FogOutline;  // rgb = remembered wall-top outline colour, a = soft edge width (m)
+
+            float MistHash(float2 p) { return frac(sin(dot(p, float2(127.1, 311.7))) * 43758.5453); }
+            float MistNoise(float2 p)
+            {
+                float2 i = floor(p), f = frac(p);
+                f = f * f * (3.0 - 2.0 * f);
+                return lerp(lerp(MistHash(i), MistHash(i + float2(1, 0)), f.x),
+                            lerp(MistHash(i + float2(0, 1)), MistHash(i + float2(1, 1)), f.x), f.y);
+            }
+            // Slowly drifting cloudy mist, 0..1 (two layers moving in different directions).
+            float Mist(float2 xz)
+            {
+                float t = _Time.y * _FogMist.a;
+                float a = MistNoise(xz / 5.0 + float2(t, t * 0.4) / 5.0);
+                float b = MistNoise(xz / 2.2 - float2(t * 0.6, -t) / 2.2 + 17.3);
+                return a * 0.65 + b * 0.35;
+            }
+            // Line of sight with a soft penumbra at the sides of wall shadows (doorways, corners):
+            // the floor-plan test is averaged over three directions about _FogOutline.a apart. Walls
+            // still block straight on, so nothing behind a wall lights up. Visual only.
+            float FogVisSoft(float2 xz, float aaDist, float aaAng, out float dist, out float off)
+            {
+                float2 d = xz - _FogEye.xz;
+                dist = length(d);
+                float a = atan2(d.y, d.x);
+                off = abs(atan2(sin(a - _FogEye.w), cos(a - _FogEye.w)));
+                float los = FogLos2D(xz, d, dist, a, aaDist);
+                if (_FogOutline.a > 0.001 && dist > 0.3)
+                {
+                    float da = min(_FogOutline.a * 0.5 / dist, 0.25);
+                    float2 dl = float2(cos(a - da), sin(a - da)) * dist, dr = float2(cos(a + da), sin(a + da)) * dist;
+                    float l = FogLos2D(_FogEye.xz + dl, dl, dist, a - da, aaDist);
+                    float r = FogLos2D(_FogEye.xz + dr, dr, dist, a + da, aaDist);
+                    los = los * 0.5 + (l + r) * 0.25;
+                    los = los * los * (3.0 - 2.0 * los);
+                }
+                return los * FogShape(dist, off, aaDist, aaAng + _FogCone2.z);
+            }
+
             half4 frag(Varyings i) : SV_Target
             {
-                ApplyOccluderFade(i.positionWS, i.positionCS);
+                float seeFade = ApplyOccluderFade(i.positionWS, i.positionCS);
 
                 float3 n = normalize(i.normalWS);
                 Light light = GetMainLight(TransformWorldToShadowCoord(i.positionWS));
@@ -187,11 +232,12 @@ Shader "Survival/FogLit"
                         float aaD = max(fwidth(dist0), 0.005);
                         float aaA = max(fwidth(off0), 1e-4);
                         float dist, off;
-                        sight = FogVis2D(xz, aaD, aaA, dist, off);
+                        if (_FogMap.w > 0.5) sight = FogVisSoft(xz, aaD, aaA, dist, off);
+                        else sight = FogVis2D(xz, aaD, aaA, dist, off);
                         float2 muv = (xz - _FogMemParams.xy) * _FogMemParams.zw;
                         half4 mem = SAMPLE_TEXTURE2D(_FogMem, sampler_FogMem, muv);
                         if (any(muv < 0.0) || any(muv > 1.0)) mem = 0;
-                        float mW = max(fwidth(mem.r), 0.02);
+                        float mW = max(fwidth(mem.r), _FogMap.w > 0.5 ? 0.15 : 0.02);
                         explored = smoothstep(0.5 - mW, 0.5 + mW, mem.r) * saturate(mem.g);
                         // Ground that just left sight fades out over a moment (visual only).
                         sight = max(sight, mem.b * mem.b * (3.0 - 2.0 * mem.b));
@@ -244,12 +290,25 @@ Shader "Survival/FogLit"
                         unseen = lerp(_FogHaze.rgb, detail, _FogHaze2.y);
                     }
 
+                    if (_FogMap.w > 0.5)
+                    {
+                        // Tactical map: remembered = faded real colours with light wall-top outlines;
+                        // never seen = a dark, slowly drifting mist with only a hint of the layout.
+                        half wallSide = 1.0 - abs(n.y);
+                        half3 faded = lerp(grey.xxx, refLit, _FogMap.x) * _FogMap.y * lerp(1.0, 0.7, wallSide);
+                        half wallTop = step(0.9, n.y) * step(_FogEdge.z + 1.2, i.positionWS.y) * step(i.positionWS.y, _FogEdge.z + 2.6); // wall tops of this storey only
+                        memory = lerp(faded, _FogOutline.rgb, wallTop * 0.85);
+                        half mist = Mist(i.positionWS.xz);
+                        half3 mistCol = _FogMist.rgb * (1.0 + _FogMap.z * (mist * 2.0 - 1.0));
+                        unseen = mistCol + dimmed * 0.06 + wallTop * 0.05;
+                    }
+
                     half e = max(_FogExplored, 0.01);
                     lit = f < e
                         ? lerp(unseen, memory, f / e)
                         : lerp(memory, lit, saturate((f - e) / (1.0 - e)));
                 }
-                return half4(lit, _BaseColor.a);
+                return half4(lit, _SeeThrough > 0.5 ? 1.0 - seeFade : _BaseColor.a);
             }
             ENDHLSL
         }

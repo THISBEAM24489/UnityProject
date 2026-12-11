@@ -28,6 +28,8 @@ namespace Survival.CameraRig
         public float keepHeight = 0.9f;
         [Range(0f, 1f)] public float maxFade = 0.85f;
         public float fadeSpeed = 6f;
+        [Tooltip("Swap a fading wall to a transparent copy of its material so it fades smoothly instead of with a dot pattern.")]
+        public bool smoothFade = true;
 
         static readonly int FadeId = Shader.PropertyToID("_Fade");
         static readonly int CutEnabledId = Shader.PropertyToID("_CutEnabled");
@@ -39,6 +41,41 @@ namespace Survival.CameraRig
         readonly List<Renderer> _done = new();
         readonly RaycastHit[] _hits = new RaycastHit[32];
         MaterialPropertyBlock _mpb;
+        readonly Dictionary<Material, Material> _seeThrough = new();
+        readonly Dictionary<Renderer, Material[]> _original = new();
+        static readonly int SeeThroughId = Shader.PropertyToID("_SeeThrough");
+
+        // Transparent copy of a FogLit material: same look, alpha blended, no depth write.
+        Material SeeThroughOf(Material m)
+        {
+            if (!m || !m.HasProperty(SeeThroughId)) return m;
+            if (_seeThrough.TryGetValue(m, out var c)) return c;
+            c = new Material(m) { name = m.name + " (see-through)", renderQueue = 3000 };
+            c.SetFloat("_SrcBlend", (float)UnityEngine.Rendering.BlendMode.SrcAlpha);
+            c.SetFloat("_DstBlend", (float)UnityEngine.Rendering.BlendMode.OneMinusSrcAlpha);
+            c.SetFloat("_ZWrite", 0f);
+            c.SetFloat(SeeThroughId, 1f);
+            _seeThrough[m] = c;
+            return c;
+        }
+
+        void SwapIn(Renderer r)
+        {
+            if (!smoothFade || _original.ContainsKey(r)) return;
+            var mats = r.sharedMaterials;
+            _original[r] = mats;
+            var copy = new Material[mats.Length];
+            for (int i = 0; i < mats.Length; i++) copy[i] = SeeThroughOf(mats[i]);
+            r.sharedMaterials = copy;
+        }
+
+        void Restore(Renderer r)
+        {
+            if (r && _original.TryGetValue(r, out var mats)) r.sharedMaterials = mats;
+            _original.Remove(r);
+        }
+
+        void OnDestroy() { foreach (var c in _seeThrough.Values) if (c) Destroy(c); }
 
         void Awake() => _mpb = new MaterialPropertyBlock();
 
@@ -46,6 +83,7 @@ namespace Survival.CameraRig
         {
             Shader.SetGlobalFloat(CutEnabledId, 0f);
             foreach (var r in _fades.Keys) if (r) { r.GetPropertyBlock(_mpb); _mpb.SetFloat(FadeId, 0f); r.SetPropertyBlock(_mpb); }
+            foreach (var r in new List<Renderer>(_original.Keys)) Restore(r);
             _fades.Clear();
         }
 
@@ -81,14 +119,14 @@ namespace Survival.CameraRig
             }
 
             foreach (var r in _hitThisFrame)
-                if (!_fades.ContainsKey(r)) _fades[r] = 0f;
+                if (!_fades.ContainsKey(r)) { _fades[r] = 0f; SwapIn(r); }
 
             float step = fadeSpeed * Time.deltaTime;
             _done.Clear();
             var keys = new List<Renderer>(_fades.Keys);
             foreach (var r in keys)
             {
-                if (!r) { _done.Add(r); continue; }
+                if (!r) { _original.Remove(r); _done.Add(r); continue; }
                 float targetFade = _hitThisFrame.Contains(r) ? maxFade : 0f;
                 float v = Mathf.MoveTowards(_fades[r], targetFade, step);
                 _fades[r] = v;
@@ -97,6 +135,7 @@ namespace Survival.CameraRig
                     r.GetPropertyBlock(_mpb);          // keep other values (storey dissolve)
                     _mpb.SetFloat(FadeId, 0f);
                     r.SetPropertyBlock(_mpb);
+                    Restore(r);
                     _done.Add(r);
                     continue;
                 }

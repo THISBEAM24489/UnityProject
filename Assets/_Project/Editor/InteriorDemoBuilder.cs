@@ -132,6 +132,12 @@ namespace Survival.EditorTools
             body.transform.localScale = new Vector3(0.6f, 0.9f, 0.6f);
             Object.DestroyImmediate(body.GetComponent<Collider>());
             body.layer = 2;
+            // Outline of the player shown through anything that hides them (drawn only where hidden).
+            var xray = new Material(Shader.Find("Survival/XRaySilhouette")) { name = "PlayerXRay" };
+            xray.SetColor("_Color", new Color(0.45f, 0.75f, 1f, 0.75f));
+            AssetDatabase.DeleteAsset("Assets/_Project/Materials/PlayerXRay.mat");
+            AssetDatabase.CreateAsset(xray, "Assets/_Project/Materials/PlayerXRay.mat");
+            body.GetComponent<Renderer>().sharedMaterials = new[] { _player, xray };
             var nose = Box("Facing", visual, new Vector3(0, 1.35f, 0.32f), new Vector3(0.2f, 0.12f, 0.25f), _accent);
             Object.DestroyImmediate(nose.GetComponent<Collider>());
             nose.layer = 2;
@@ -154,7 +160,7 @@ namespace Survival.EditorTools
             cam.orthographic = true;
             cam.orthographicSize = 6.5f;
             cam.clearFlags = CameraClearFlags.SolidColor;
-            cam.backgroundColor = new Color(0.42f, 0.44f, 0.46f);   // matches the fog haze
+            cam.backgroundColor = new Color(0.24f, 0.26f, 0.29f);   // matches the tactical-map mist
             cam.nearClipPlane = 0.3f; cam.farClipPlane = 80f;
             camGo.AddComponent<AudioListener>();
             var follow = camGo.AddComponent<IsoCameraFollow>();

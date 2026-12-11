@@ -103,8 +103,29 @@ namespace Survival.Fog
         public Color unseenColor = Color.black;
         [Tooltip("Faint outline on never-seen wall tops so the floor plan stays readable (0 = off).")]
         [Range(0f, 0.5f)] public float unseenWallTopOutline = 0.016f;
+        public enum FogStyle { Dark, Haze, TacticalMap }
+        [Header("Style")]
+        [Tooltip("Dark: the brightness values above. Haze: a light grey haze. Tactical map: remembered areas keep faded colours with light wall outlines, never-seen areas are a dark drifting mist.")]
+        public FogStyle style = FogStyle.TacticalMap;
+
+        [Header("Tactical map")]
+        [Tooltip("How much of their real colour remembered areas keep (0 = grey, 1 = full colour).")]
+        [Range(0f, 1f)] public float mapMemoryColour = 0.45f;
+        [Tooltip("Brightness of remembered areas compared with in sight.")]
+        [Range(0f, 1f)] public float mapMemoryBrightness = 0.55f;
+        [Tooltip("Colour of the light outline on remembered wall tops.")]
+        public Color mapWallOutline = new Color(0.85f, 0.87f, 0.9f);
+        [Tooltip("Colour of the mist over never-seen areas.")]
+        public Color mapMistColour = new Color(0.24f, 0.26f, 0.29f);
+        [Tooltip("How much the mist brightness varies as it drifts (0 = flat).")]
+        [Range(0f, 1f)] public float mapMistVariation = 0.5f;
+        [Tooltip("Mist drift speed (m/s).")]
+        public float mapMistSpeed = 0.25f;
+        [Tooltip("Width of the soft edge at the sides of wall shadows and doorways (m). Visual only.")]
+        public float mapSoftEdge = 0.5f;
+
         [Header("Haze (cloudy-day look instead of black)")]
-        [Tooltip("Draw unseen and remembered areas as a light grey haze instead of darkness. When off, the brightness values above are used.")]
+        [Tooltip("Legacy switch: with style Haze. Kept so old scenes load.")]
         public bool useHaze = true;
         public Color hazeColor = new Color(0.42f, 0.44f, 0.46f);
         [Tooltip("How much of the level shows through the haze in remembered areas (0 = flat haze, 1 = full grey detail).")]
@@ -435,7 +456,11 @@ namespace Survival.Fog
             Shader.SetGlobalVector(FogLookId, new Vector4(memoryBrightness, memoryDesaturation, memoryWallBrightness, unseenWallTopOutline));
             Shader.SetGlobalVector(FogUnseenId, new Vector4(unseenColor.r, unseenColor.g, unseenColor.b, unseenBrightness));
             var haze = hazeColor.linear;   // authored in sRGB like other colours
-            Shader.SetGlobalVector("_FogHaze", new Vector4(haze.r, haze.g, haze.b, useHaze ? 1f : 0f));
+            Shader.SetGlobalVector("_FogHaze", new Vector4(haze.r, haze.g, haze.b, style == FogStyle.Haze ? 1f : 0f));
+            var mist = mapMistColour.linear; var outline = mapWallOutline.linear;
+            Shader.SetGlobalVector("_FogMap", new Vector4(mapMemoryColour, mapMemoryBrightness, mapMistVariation, style == FogStyle.TacticalMap ? 1f : 0f));
+            Shader.SetGlobalVector("_FogMist", new Vector4(mist.r, mist.g, mist.b, mapMistSpeed));
+            Shader.SetGlobalVector("_FogOutline", new Vector4(outline.r, outline.g, outline.b, Mathf.Max(0f, mapSoftEdge)));
             Shader.SetGlobalVector("_FogHaze2", new Vector4(hazeMemoryDetail, hazeUnseenDetail, 0f, 0f));
 
             if (_gpu) RenderVision(eye);
