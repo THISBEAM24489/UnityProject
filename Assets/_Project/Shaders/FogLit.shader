@@ -334,15 +334,16 @@ Shader "Survival/FogLit"
                         // Tactical map: remembered = faded real colours with light wall-top outlines;
                         // never seen = a dark, slowly drifting mist with only a hint of the layout.
                         half wallSide = 1.0 - abs(n.y);
-                        // Remembered: dim, mostly grey, shifted cool (blue-grey).
+                        // Remembered: a washed-out, cool daylight version of the scene.
                         half3 faded = lerp(grey.xxx, refLit, _FogMap.x) * _FogMap.y * lerp(1.0, 0.7, wallSide) * half3(0.86, 0.94, 1.1);
                         half wallTop = step(0.9, n.y) * step(_FogEdge.z + 1.2, i.positionWS.y) * step(i.positionWS.y, _FogEdge.z + 2.6); // wall tops of this storey only
                         memory = lerp(faded, _FogOutline.rgb, wallTop * 0.85);
                         half mist = Mist(i.positionWS.xz);
                         half3 mistCol = _FogMist.rgb * (1.0 + _FogMap.z * (mist * 2.0 - 1.0));
-                        // Never seen: near black with a subtle mist; wall caps keep a minimum brightness so rooms read.
-                        unseen = mistCol + dimmed * 0.04;
-                        unseen = lerp(unseen, _FogOutline.rgb * 0.3, wallTop * 0.8);
+                        // Never seen: light daytime haze (darker than remembered); wall caps stay readable.
+                        // Daytime haze: a light blue-grey veil with a faint hint of the layout.
+                        unseen = lerp(mistCol, dimmed * 0.6, 0.18);
+                        unseen = lerp(unseen, _FogOutline.rgb * 0.75, wallTop * 0.7);
                     }
 
                     if (_FogBlue.w > 0.5)

@@ -112,15 +112,15 @@ namespace Survival.Fog
 
         [Header("Tactical map")]
         [Tooltip("How much of their real colour remembered areas keep (0 = grey, 1 = full colour).")]
-        [Range(0f, 1f)] public float mapMemoryColour = 0.2f;
+        [Range(0f, 1f)] public float mapMemoryColour = 0.3f;
         [Tooltip("Brightness of remembered areas compared with in sight.")]
-        [Range(0f, 1f)] public float mapMemoryBrightness = 0.5f;
+        [Range(0f, 1f)] public float mapMemoryBrightness = 0.75f;
         [Tooltip("Colour of the light outline on remembered wall tops.")]
         public Color mapWallOutline = new Color(0.85f, 0.87f, 0.9f);
         [Tooltip("Colour of the mist over never-seen areas.")]
-        public Color mapMistColour = new Color(0.11f, 0.12f, 0.15f);
+        public Color mapMistColour = new Color(0.4f, 0.43f, 0.48f);
         [Tooltip("How much the mist brightness varies as it drifts (0 = flat).")]
-        [Range(0f, 1f)] public float mapMistVariation = 0.3f;
+        [Range(0f, 1f)] public float mapMistVariation = 0.12f;
         [Tooltip("Mist drift speed (m/s).")]
         public float mapMistSpeed = 0.25f;
         [Tooltip("Width of the soft edge at the sides of wall shadows and doorways (m). Visual only.")]
