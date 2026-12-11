@@ -132,6 +132,8 @@ Shader "Survival/FogLit"
                 float4 positionCS : SV_POSITION;
                 float3 positionWS : TEXCOORD0;
                 float3 normalWS   : TEXCOORD1;
+                float3 positionOS : TEXCOORD2;   // for blueprint edge lines on box shapes
+                float3 scaleOS    : TEXCOORD3;
             };
 
             Varyings vert(Attributes i)
@@ -141,7 +143,34 @@ Shader "Survival/FogLit"
                 o.positionCS = p.positionCS;
                 o.positionWS = p.positionWS;
                 o.normalWS = TransformObjectToWorldNormal(i.normalOS);
+                o.positionOS = i.positionOS.xyz;
+                o.scaleOS = float3(length(UNITY_MATRIX_M._m00_m10_m20), length(UNITY_MATRIX_M._m01_m11_m21), length(UNITY_MATRIX_M._m02_m12_m22));
                 return o;
+            }
+
+            float4 _FogBlue;     // rgb = blueprint paper colour, w = 1 blueprint style
+            float4 _FogBlue2;    // rgb = line colour, w = map grid strength
+
+            // Blueprint lines: box edges (unit-cube meshes; other shapes get none), plus a 1 m floor grid.
+            // Returns 0..1 coverage of the edge line and of the grid separately.
+            float2 BlueprintLines(Varyings i, float3 n)
+            {
+                float edge = 0;
+                float3 p = i.positionOS;
+                if (all(abs(p) < 0.51))
+                {
+                    float3 d = (0.5 - abs(p)) * i.scaleOS;          // metres to each pair of faces
+                    // On a face one axis is ~0; the edge distance is the smaller of the other two.
+                    float3 m = d;
+                    float lo = min(m.x, min(m.y, m.z));
+                    float hi = max(m.x, max(m.y, m.z));
+                    float mid = m.x + m.y + m.z - lo - hi;
+                    float w = max(fwidth(mid), 1e-4);
+                    edge = 1.0 - saturate((mid - 0.012) / w);      // ~1.5 px line plus 1.2 cm
+                }
+                float2 g = abs(frac(i.positionWS.xz + 0.5) - 0.5) / max(fwidth(i.positionWS.xz), 1e-4);
+                float grid = (1.0 - saturate(min(g.x, g.y) - 0.5)) * step(0.9, n.y) * step(i.positionWS.y, _FogEdge.z + 0.15);   // floors only
+                return float2(edge, grid);
             }
 
             float4 _FogMap;      // x = remembered colour kept, y = remembered brightness, z = mist variation, w = 1 tactical map style
@@ -301,6 +330,20 @@ Shader "Survival/FogLit"
                         half mist = Mist(i.positionWS.xz);
                         half3 mistCol = _FogMist.rgb * (1.0 + _FogMap.z * (mist * 2.0 - 1.0));
                         unseen = mistCol + dimmed * 0.06 + wallTop * 0.05;
+                    }
+
+                    if (_FogBlue.w > 0.5)
+                    {
+                        // Blueprint: blue paper with light line work. Remembered = clear lines and lighter
+                        // tops; never seen = darker paper with faint lines and the grid only.
+                        float2 bl = BlueprintLines(i, n);
+                        half shade = n.y > 0.9 ? 1.0 : (abs(n.x) > abs(n.z) ? 0.86 : 0.76);   // tops, then two wall sides
+                        half wallTop = step(0.9, n.y) * step(_FogEdge.z + 1.2, i.positionWS.y) * step(i.positionWS.y, _FogEdge.z + 2.6);
+                        half raised = step(0.9, n.y) * step(_FogEdge.z + 0.25, i.positionWS.y);
+                        half3 paper = _FogBlue.rgb * shade * (1.0 + 0.35 * raised);
+                        memory = lerp(paper, _FogBlue2.rgb, saturate(max(bl.x * 0.9, wallTop * 0.85) + bl.y * _FogBlue2.w));
+                        half3 dark = _FogBlue.rgb * 0.55 * shade;
+                        unseen = lerp(dark, _FogBlue2.rgb, saturate(bl.x * 0.18 + wallTop * 0.15 + bl.y * _FogBlue2.w * 0.35));
                     }
 
                     half e = max(_FogExplored, 0.01);

@@ -160,7 +160,7 @@ namespace Survival.EditorTools
             cam.orthographic = true;
             cam.orthographicSize = 6.5f;
             cam.clearFlags = CameraClearFlags.SolidColor;
-            cam.backgroundColor = new Color(0.24f, 0.26f, 0.29f);   // matches the tactical-map mist
+            cam.backgroundColor = new Color(0.16f * 0.55f, 0.36f * 0.55f, 0.62f * 0.55f);   // matches the blueprint paper (never seen)
             cam.nearClipPlane = 0.3f; cam.farClipPlane = 80f;
             camGo.AddComponent<AudioListener>();
             var follow = camGo.AddComponent<IsoCameraFollow>();
@@ -178,6 +178,8 @@ namespace Survival.EditorTools
             fog.levelHeight = Level2;
             fog.floorCount = 2;
             fog.visionShader = Shader.Find("Hidden/Survival/FogVision");
+            fog.style = Survival.Fog.FogOfWar.FogStyle.Blueprint;
+            { var bg = (fog.blueprintPaper.linear * 0.55f).gamma; bg.a = 1f; cam.backgroundColor = bg; }   // never-seen paper
 
             // One storey at a time: inside on the ground floor, the upper floor and roofs are hidden.
             var levels = house.gameObject.AddComponent<LevelVisibility>();

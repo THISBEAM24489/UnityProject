@@ -103,7 +103,7 @@ namespace Survival.Fog
         public Color unseenColor = Color.black;
         [Tooltip("Faint outline on never-seen wall tops so the floor plan stays readable (0 = off).")]
         [Range(0f, 0.5f)] public float unseenWallTopOutline = 0.016f;
-        public enum FogStyle { Dark, Haze, TacticalMap }
+        public enum FogStyle { Dark, Haze, TacticalMap, Blueprint }
         [Header("Style")]
         [Tooltip("Dark: the brightness values above. Haze: a light grey haze. Tactical map: remembered areas keep faded colours with light wall outlines, never-seen areas are a dark drifting mist.")]
         public FogStyle style = FogStyle.TacticalMap;
@@ -123,6 +123,14 @@ namespace Survival.Fog
         public float mapMistSpeed = 0.25f;
         [Tooltip("Width of the soft edge at the sides of wall shadows and doorways (m). Visual only.")]
         public float mapSoftEdge = 0.5f;
+
+        [Header("Blueprint")]
+        [Tooltip("Paper colour of the blueprint (remembered floors; never seen is darker).")]
+        public Color blueprintPaper = new Color(0.16f, 0.36f, 0.62f);
+        [Tooltip("Colour of the blueprint line work.")]
+        public Color blueprintLines = new Color(0.85f, 0.93f, 1f);
+        [Tooltip("Strength of the 1 m grid on floors.")]
+        [Range(0f, 1f)] public float blueprintGrid = 0.12f;
 
         [Header("Haze (cloudy-day look instead of black)")]
         [Tooltip("Legacy switch: with style Haze. Kept so old scenes load.")]
@@ -457,6 +465,9 @@ namespace Survival.Fog
             Shader.SetGlobalVector(FogUnseenId, new Vector4(unseenColor.r, unseenColor.g, unseenColor.b, unseenBrightness));
             var haze = hazeColor.linear;   // authored in sRGB like other colours
             Shader.SetGlobalVector("_FogHaze", new Vector4(haze.r, haze.g, haze.b, style == FogStyle.Haze ? 1f : 0f));
+            var paper = blueprintPaper.linear; var lines = blueprintLines.linear;
+            Shader.SetGlobalVector("_FogBlue", new Vector4(paper.r, paper.g, paper.b, style == FogStyle.Blueprint ? 1f : 0f));
+            Shader.SetGlobalVector("_FogBlue2", new Vector4(lines.r, lines.g, lines.b, blueprintGrid));
             var mist = mapMistColour.linear; var outline = mapWallOutline.linear;
             Shader.SetGlobalVector("_FogMap", new Vector4(mapMemoryColour, mapMemoryBrightness, mapMistVariation, style == FogStyle.TacticalMap ? 1f : 0f));
             Shader.SetGlobalVector("_FogMist", new Vector4(mist.r, mist.g, mist.b, mapMistSpeed));
