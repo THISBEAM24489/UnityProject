@@ -6,7 +6,7 @@ using UnityEngine;
 namespace Survival.EditorTools
 {
     /// <summary>
-    /// Replaces the player's capsule with a Synty POLYGON Office character, posed by ProceduralHumanoid.
+    /// Replaces the player's capsule with a Synty POLYGON Office character, animated by the PlayerLocomotion Animator Controller (PlayerAnimator).
     /// Re-runnable: an earlier model is removed first.
     /// </summary>
     public static class PlayerModelSetup
@@ -65,12 +65,13 @@ namespace Survival.EditorTools
             var anim = model.GetComponent<Animator>() ?? model.GetComponentInChildren<Animator>();
             if (anim)
             {
-                anim.runtimeAnimatorController = null;
+                anim.runtimeAnimatorController = AssetDatabase.LoadAssetAtPath<RuntimeAnimatorController>(PlayerAnimationSetup.ControllerPath);
                 anim.applyRootMotion = false;
+                anim.cullingMode = AnimatorCullingMode.AlwaysAnimate;
+                anim.enabled = true;
+                var drive = model.AddComponent<PlayerAnimator>();
+                drive.controller = controller;
             }
-            var pose = model.AddComponent<ProceduralHumanoid>();
-            pose.controller = controller;
-            pose.animator = anim;
 
             // The capsule was squashed for crouching; the model crouches with its knees instead.
             Undo.RecordObject(controller, "Player model");
