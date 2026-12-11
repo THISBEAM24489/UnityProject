@@ -231,7 +231,7 @@ namespace Survival.EditorTools
             IndoorGrade(Rect.MinMaxRect(0f, 0f, 10.98f, 15.87f));
             IndoorGrade(Rect.MinMaxRect(H2X, H2Z, H2X + 10.7f, H2Z + 6f));
             camData.renderShadows = true;
-            camData.antialiasing = AntialiasingMode.FastApproximateAntialiasing;
+            camData.antialiasing = AntialiasingMode.SubpixelMorphologicalAntiAliasing; camData.antialiasingQuality = AntialiasingQuality.High;
 
             BuildYards();
             BuildTestActors();

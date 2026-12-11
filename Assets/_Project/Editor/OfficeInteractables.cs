@@ -88,7 +88,7 @@ namespace Survival.EditorTools
             fl.intensity = 90f; fl.range = 14f; fl.spotAngle = 60f; fl.innerSpotAngle = 26f;
             fl.shadows = LightShadows.Soft; fl.shadowStrength = 0.9f; fl.shadowNearPlane = 0.3f;
             var ld = fl.gameObject.AddComponent<UniversalAdditionalLightData>();
-            ld.softShadowQuality = SoftShadowQuality.Medium;
+            ld.softShadowQuality = SoftShadowQuality.High;
             fl.gameObject.AddComponent<Flashlight>();
 
             if (!interactor.prompt)
