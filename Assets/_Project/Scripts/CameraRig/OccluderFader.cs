@@ -137,6 +137,7 @@ namespace Survival.CameraRig
         void LateUpdate()
         {
             if (!target) return;
+            _mpb ??= new MaterialPropertyBlock();   // also after a script reload in Play Mode (Awake doesn't run again)
 
             Vector3 back = -transform.forward;
             Vector3 f = Vector3.ProjectOnPlane(transform.forward, Vector3.up).normalized;

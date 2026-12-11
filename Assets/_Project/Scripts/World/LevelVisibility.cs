@@ -66,7 +66,9 @@ namespace Survival.World
         public int CurrentLevel { get; private set; }
         public bool ViewerInside { get; private set; }
 
-        void Start()
+        void Start() => Init();
+
+        void Init()
         {
             _mpb = new MaterialPropertyBlock();
             foreach (var g in groups)
@@ -106,6 +108,7 @@ namespace Survival.World
 
         void LateUpdate()
         {
+            if (_mpb == null || (groups.Length > 0 && groups[0].renderers == null)) Init();   // after a script reload in Play Mode
             Refresh();
             bool ambient = upperFloorsUseAmbient && CurrentLevel >= 1;
             if (ambient != _viewerOnAmbient && _viewerRenderers != null)
