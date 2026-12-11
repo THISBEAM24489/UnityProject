@@ -41,9 +41,11 @@ Material:
     - _Fade: 0
     - _FogIgnore: 0
     - _FogOverride: -1
+    - _Grime: 0
     - _Metallic: 0
     - _NoCut: 1
     - _NoOutline: 0
+    - _Outdoor: 0
     - _SeeThrough: 0
     - _Smoothness: 0.1
     - _SrcBlend: 1

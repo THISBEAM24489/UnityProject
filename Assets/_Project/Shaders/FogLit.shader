@@ -21,6 +21,8 @@ Shader "Survival/FogLit"
         [Toggle] _NoOutline ("No wall-top outline (props)", Float) = 0
         _Smoothness ("Smoothness", Range(0, 1)) = 0.1
         _Metallic ("Metallic", Range(0, 1)) = 0
+        _Grime ("Grime (dirt and debris specks)", Range(0, 1)) = 0
+        [Toggle] _Outdoor ("Outdoor ground (snow and wet patches at night)", Float) = 0
         [Normal] _BumpMap ("Normal map", 2D) = "bump" {}
         _BumpScale ("Normal strength", Float) = 1
         [HideInInspector] _Fade ("Occluder fade", Range(0, 1)) = 0
@@ -48,6 +50,8 @@ Shader "Survival/FogLit"
             float _NoOutline;
             float _Smoothness;
             float _Metallic;
+            float _Grime;
+            float _Outdoor;
             float _BumpScale;
             float _Fade;         // 0..1, set per renderer by OccluderFader when it hides the player
             float _Dissolve;     // 0..1, set per renderer by LevelVisibility when a storey or roof is cut away
@@ -245,6 +249,15 @@ Shader "Survival/FogLit"
                 return los * FogShape(dist, off, aaDist, aaAng + _FogCone2.z);
             }
 
+            float4 _Night;   // global (NightMode): x = indirect/baked light dimming, y = snow cover, z = wet ground
+
+            float Hash21(float2 p) { p = frac(p * float2(123.34, 456.21)); p += dot(p, p + 45.32); return frac(p.x * p.y); }
+            float VNoise(float2 p)
+            {
+                float2 i0 = floor(p), f = frac(p); f = f * f * (3 - 2 * f);
+                return lerp(lerp(Hash21(i0), Hash21(i0 + float2(1, 0)), f.x), lerp(Hash21(i0 + float2(0, 1)), Hash21(i0 + 1), f.x), f.y);
+            }
+
             half4 frag(Varyings i) : SV_Target
             {
                 float seeFade = ApplyOccluderFade(i.positionWS, i.positionCS);
@@ -254,6 +267,26 @@ Shader "Survival/FogLit"
                 half ndlRef = dot(n, light.direction) * 0.5 + 0.5;
                 // Reference shading (independent of the lighting) for the grey look of unseen and remembered areas.
                 half3 albedo = SAMPLE_TEXTURE2D(_BaseMap, sampler_BaseMap, i.uv).rgb * _BaseColor.rgb;
+                half smooth = _Smoothness;
+                float2 wp = i.positionWS.xz;
+                // Grime: dark specks (debris, dirt) and large stains, in world space so tiles don't repeat.
+                if (_Grime > 0.001)
+                {
+                    half specks = saturate((VNoise(wp * 9.0) * 0.55 + VNoise(wp * 37.0) * 0.45 - 0.6) * 7.0);
+                    half stains = saturate((VNoise(wp * 0.7 + 13.1) - 0.45) * 2.5);
+                    albedo *= 1 - _Grime * (specks * 0.6 + stains * 0.3);
+                }
+                // Night weather on outdoor ground: snow patches on upward faces, wet shiny ground between them.
+                if (_Outdoor > 0.5 && (_Night.y + _Night.z) > 0.001)
+                {
+                    half up = saturate(n.y * 2 - 1);
+                    half cover = VNoise(wp * 0.33) * 0.7 + VNoise(wp * 2.3) * 0.3;
+                    half snow = saturate((cover - (1 - _Night.y * 0.55)) * 6.0) * up;
+                    albedo = lerp(albedo, half3(0.8, 0.82, 0.86), snow);
+                    half wet = (1 - snow) * up * _Night.z * saturate((VNoise(wp * 0.9 + 7.7) - 0.3) * 3.0);
+                    albedo *= 1 - wet * 0.45;
+                    smooth = lerp(smooth, 0.85, wet);
+                }
                 half3 refLit = albedo * (0.35 + 0.75 * ndlRef * ndlRef);
 
                 // Real lighting: URP's physically based model (the same BRDF as URP Lit): sun with
@@ -290,9 +323,9 @@ Shader "Survival/FogLit"
                 SurfaceData surface = (SurfaceData)0;
                 surface.albedo = albedo;
                 surface.metallic = _Metallic;
-                surface.smoothness = _Smoothness;
+                surface.smoothness = smooth;
                 surface.normalTS = normalTS;
-                surface.occlusion = 1;
+                surface.occlusion = 1 - _Night.x;   // night: the baked daytime bounce and probe light fade out
                 surface.alpha = 1;
                 half3 lit = UniversalFragmentPBR(inputData, surface).rgb;
 
