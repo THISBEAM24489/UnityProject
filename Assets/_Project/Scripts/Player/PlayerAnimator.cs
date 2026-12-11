@@ -56,7 +56,6 @@ namespace Survival.Player
         static readonly int Grounded = Animator.StringToHash("Grounded");
         static readonly int TurnTag = Animator.StringToHash("Turn");
         static readonly int LocomotionTag = Animator.StringToHash("Locomotion");
-        PlayerHealth _health;
         static readonly int GrabbedTag = Animator.StringToHash("Grabbed");
         static readonly int KnockbackTag = Animator.StringToHash("Knockback");
 
@@ -79,7 +78,6 @@ namespace Survival.Player
         void Awake()
         {
             _anim = GetComponent<Animator>();
-            _health = GetComponentInParent<PlayerHealth>();
             if (!controller) controller = GetComponentInParent<IsoPlayerController>();
             if (!controller) { enabled = false; return; }
             _root = controller.transform;
@@ -164,14 +162,6 @@ namespace Survival.Player
                 bool held = tag == GrabbedTag || tag == KnockbackTag
                     || (_anim.IsInTransition(0) && _anim.GetNextAnimatorStateInfo(0).tagHash is var n && (n == GrabbedTag || n == KnockbackTag));
                 controller.ApplyRootMotion(held ? Vector3.zero : _anim.deltaPosition, Time.deltaTime);
-            }
-            // Knockback clips step the player themselves; PlayerHealth moves the controller along that travel and
-            // stops it at walls, so the feet stay planted.
-            if (_health && _health.IsKnockedBack)
-            {
-                int kt = _anim.GetCurrentAnimatorStateInfo(0).tagHash;
-                bool knock = kt == KnockbackTag || (_anim.IsInTransition(0) && _anim.GetNextAnimatorStateInfo(0).tagHash == KnockbackTag);
-                if (knock) _health.KnockbackRootMotion(_anim.deltaPosition);
             }
 
             // Horizontal root motion is discarded: the controller moves the player. A turn clip's own yaw varies
