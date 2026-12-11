@@ -178,8 +178,8 @@ namespace Survival.EditorTools
             fog.levelHeight = Level2;
             fog.floorCount = 2;
             fog.visionShader = Shader.Find("Hidden/Survival/FogVision");
-            fog.style = Survival.Fog.FogOfWar.FogStyle.Blueprint;
-            { var bg = (fog.blueprintPaper.linear * 0.55f).gamma; bg.a = 1f; cam.backgroundColor = bg; }   // never-seen paper
+            fog.style = Survival.Fog.FogOfWar.FogStyle.TacticalMap;
+            cam.backgroundColor = fog.mapMistColour;   // matches the never-seen mist
 
             // One storey at a time: inside on the ground floor, the upper floor and roofs are hidden.
             var levels = house.gameObject.AddComponent<LevelVisibility>();
