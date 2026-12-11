@@ -20,7 +20,8 @@ namespace Survival.World
             public int level;
             [NonSerialized] public Renderer[] renderers;
             [NonSerialized] public UnityEngine.Rendering.ShadowCastingMode[] shadowModes;
-            [NonSerialized] public bool[] dissolves;   // material has _Dissolve (FogLit); others just switch off
+            [NonSerialized] public bool[] dissolves;   // material has _Dissolve (FogLit); others fade through a transparent copy
+            [NonSerialized] public Material[][] originals;   // non-FogLit renderers: their own materials, while faded
             [NonSerialized] public Light[] lights;
             [NonSerialized] public float dissolve;   // 0 = shown, 1 = gone
         }
@@ -34,11 +35,27 @@ namespace Survival.World
         [Tooltip("The cut starts this far outside the walls, so the roof is gone as you reach the door.")]
         public float entryMargin = 0.6f;
         [Tooltip("Seconds the dissolve takes.")]
-        public float dissolveTime = 0.25f;
+        public float dissolveTime = 0.4f;
+        [Tooltip("From outside, the screen-space fog leaves everything above this height over the building's footprint as it is (the roof). 0 = off.")]
+        public float roofClearHeight = 2.9f;
 
         static readonly int DissolveId = Shader.PropertyToID("_Dissolve");
+        static readonly int ClearOnId = Shader.PropertyToID("_FogClearOn");
+        static readonly int ClearYId = Shader.PropertyToID("_FogClearY");
+        static readonly int ClearRectId = Shader.PropertyToID("_FogClearRect");
+        Vector4 _clearRect;
         MaterialPropertyBlock _mpb;
         int _shownUpTo = int.MinValue;
+
+        /// <summary>Renderers faded by a LevelVisibility through material swaps; other faders leave them alone.</summary>
+        public static readonly System.Collections.Generic.HashSet<Renderer> Managed = new();
+
+        void OnDestroy()
+        {
+            if (groups == null) return;
+            foreach (var g in groups)
+                if (g.renderers != null) foreach (var r in g.renderers) if (r) Managed.Remove(r);
+        }
 
         /// <summary>Storey the viewer is on right now.</summary>
         public int CurrentLevel { get; private set; }
@@ -52,21 +69,34 @@ namespace Survival.World
                 g.renderers = g.root ? g.root.GetComponentsInChildren<Renderer>(true) : new Renderer[0];
                 g.shadowModes = new UnityEngine.Rendering.ShadowCastingMode[g.renderers.Length];
                 g.dissolves = new bool[g.renderers.Length];
+                g.originals = new Material[g.renderers.Length][];
                 for (int i = 0; i < g.renderers.Length; i++)
                 {
                     var r = g.renderers[i];
                     g.shadowModes[i] = r ? r.shadowCastingMode : default;
                     g.dissolves[i] = r && r.sharedMaterial && r.sharedMaterial.HasProperty(DissolveId);
+                    if (r && !g.dissolves[i]) Managed.Add(r);
                 }
                 g.lights = g.root ? g.root.GetComponentsInChildren<Light>(true) : new Light[0];
             }
             Refresh();
             foreach (var g in groups) { g.dissolve = g.level <= _shownUpTo ? 0f : 1f; Apply(g); }
+            if (footprint != null && footprint.Length > 0)
+            {
+                Vector2 mn = footprint[0].min, mx = footprint[0].max;
+                foreach (var r in footprint) { mn = Vector2.Min(mn, r.min); mx = Vector2.Max(mx, r.max); }
+                _clearRect = new Vector4(mn.x - 0.5f, mn.y - 0.5f, mx.x + 0.5f, mx.y + 0.5f);
+            }
         }
+
+        void OnDisable() => Shader.SetGlobalFloat(ClearOnId, 0f);
 
         void LateUpdate()
         {
             Refresh();
+            bool clear = roofClearHeight > 0f && !ViewerInside;
+            Shader.SetGlobalFloat(ClearOnId, clear ? 1f : 0f);
+            if (clear) { Shader.SetGlobalFloat(ClearYId, roofClearHeight); Shader.SetGlobalVector(ClearRectId, _clearRect); }
             float step = Time.deltaTime / Mathf.Max(0.01f, dissolveTime);
             foreach (var g in groups)
             {
@@ -105,10 +135,39 @@ namespace Survival.World
                 r.shadowCastingMode = visible || mode == UnityEngine.Rendering.ShadowCastingMode.Off
                     ? mode : UnityEngine.Rendering.ShadowCastingMode.ShadowsOnly;
                 r.enabled = visible || mode != UnityEngine.Rendering.ShadowCastingMode.Off;
-                if (!g.dissolves[i]) continue;   // a property block would take it out of the SRP batcher
+                if (!g.dissolves[i]) { FadeBySwap(g, i, r); continue; }
                 r.GetPropertyBlock(_mpb);
                 _mpb.SetFloat(DissolveId, g.dissolve);
                 r.SetPropertyBlock(_mpb);
+            }
+        }
+
+        /// <summary>
+        /// Materials without _Dissolve (Synty): during the transition they are swapped to transparent copies and
+        /// faded through _BaseColor alpha; fully shown or hidden they get their own materials back and no property
+        /// block, so they stay in the SRP batcher.
+        /// </summary>
+        void FadeBySwap(Group g, int i, Renderer r)
+        {
+            bool mid = g.dissolve > 0f && g.dissolve < 1f;
+            if (mid)
+            {
+                if (g.originals[i] == null)
+                {
+                    var mats = r.sharedMaterials;
+                    g.originals[i] = mats;
+                    var copy = new Material[mats.Length];
+                    for (int k = 0; k < mats.Length; k++) copy[k] = SeeThroughMaterials.Of(mats[k]);
+                    r.sharedMaterials = copy;
+                }
+                float t = 1f - g.dissolve;
+                SeeThroughMaterials.SetOpacity(r, t * t * (3f - 2f * t), _mpb);   // smoothstep
+            }
+            else if (g.originals[i] != null)
+            {
+                r.sharedMaterials = g.originals[i];
+                g.originals[i] = null;
+                SeeThroughMaterials.Clear(r);
             }
         }
     }

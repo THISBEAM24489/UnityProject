@@ -102,3 +102,43 @@ public static class OfficeLevels
         return $"roof L1 {r1.childCount} / L2 {r2.childCount}, ceiling L1 {c1.childCount} / L2 {c2.childCount}; {roofOff + ceilOff} low pieces left off; {shadowsOff} shadows off; footprint {rects.Count} rects; fog 2 floors of {Storey} m; wall fade on IsoCamera";
     }
 }
+
+public static class OfficeLevelsFade
+{
+    public static string Run(float seconds)
+    {
+        if (Application.isPlaying) return "playing: stop Play Mode first";
+        var lv = Object.FindFirstObjectByType<LevelVisibility>();
+        Undo.RecordObject(lv, "fade time"); lv.dissolveTime = seconds;
+        var scene = EditorSceneManager.GetActiveScene();
+        EditorSceneManager.MarkSceneDirty(scene); EditorSceneManager.SaveScene(scene);
+        return "dissolveTime " + seconds;
+    }
+}
+
+public static class OfficeLevelsRoof
+{
+    // The roof covers the ceiling from outside and the ceiling is cut away inside, so the ceiling layer is never
+    // seen; its lamps poked through the roof. Turn it off and keep only the roof groups. Also sets the fade time.
+    // Works on the office scene opened additively, so whatever scene is open in the Editor stays open.
+    public static string Run()
+    {
+        if (Application.isPlaying) return "playing: stop Play Mode first";
+        const string path = "Assets/_Project/Scenes/OfficeLightTest.unity";
+        var scene = UnityEngine.SceneManagement.SceneManager.GetSceneByPath(path);
+        bool opened = false;
+        if (!scene.isLoaded) { scene = EditorSceneManager.OpenScene(path, OpenSceneMode.Additive); opened = true; }
+        var roots = scene.GetRootGameObjects();
+        var ceiling = roots.First(g => g.name == "Ceiling");
+        ceiling.SetActive(false);
+        var lv = roots.First(g => g.name == "OfficeLevels").GetComponent<LevelVisibility>();
+        lv.groups = lv.groups.Where(g => g.root && !g.root.IsChildOf(ceiling.transform)).ToArray();
+        lv.dissolveTime = 0.4f;
+        lv.roofClearHeight = 2.9f;
+        EditorUtility.SetDirty(lv);
+        EditorSceneManager.MarkSceneDirty(scene); EditorSceneManager.SaveScene(scene);
+        string groups = string.Join(", ", lv.groups.Select(g => g.root.name + "=" + g.level));
+        if (opened) EditorSceneManager.CloseScene(scene, true);
+        return $"ceiling off; groups: {groups}; fade {lv.dissolveTime}s";
+    }
+}

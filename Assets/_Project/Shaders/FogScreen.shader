@@ -29,6 +29,9 @@ Shader "Hidden/Survival/FogScreen"
             #include "FogCommon.hlsl"
 
             float _FogScreen;            // 1 = draw the fog
+            float _FogClearOn;           // 1 = leave surfaces above _FogClearY inside _FogClearRect unfogged (a roof seen from outside)
+            float _FogClearY;
+            float4 _FogClearRect;        // xy = min xz, zw = max xz
             float4 _FogScreenLook;       // x = remembered brightness, y = never-seen scene brightness, z = wall-top outline strength, w = wall height above the floor
             TEXTURE2D(_FogMem); SAMPLER(sampler_FogMem);
             float4 _FogMemParams;        // xy = origin, zw = 1 / size
@@ -117,6 +120,8 @@ Shader "Hidden/Survival/FogScreen"
                 float3 nRaw = SampleSceneNormals(uv);
                 float3 n = dot(nRaw, nRaw) > 1e-4 ? normalize(nRaw) : float3(0, 1, 0);   // background has no normal
                 float2 xz = pos.xz;
+                if (_FogClearOn > 0.5 && !sky && pos.y > _FogClearY && all(xz >= _FogClearRect.xy) && all(xz <= _FogClearRect.zw))
+                    return col;   // the building's roof from outside: shown as it is
 
                 // In sight now (flat 2D visibility, as in FogLit's GPU path).
                 float2 dd = xz - _FogEye.xz;

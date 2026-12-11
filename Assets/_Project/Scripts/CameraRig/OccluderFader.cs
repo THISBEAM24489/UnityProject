@@ -163,7 +163,7 @@ namespace Survival.CameraRig
                     var proxy = hit.collider.GetComponent<Survival.World.VisualProxy>();
                     if (proxy) { foreach (var pr in proxy.renderers) if (pr) _hitThisFrame.Add(pr); continue; }
                     var r = hit.collider.GetComponent<Renderer>();
-                    if (r) _hitThisFrame.Add(r);
+                    if (r && !Survival.World.LevelVisibility.Managed.Contains(r)) _hitThisFrame.Add(r); // roofs: the storey cut fades those
                 }
             }
 
