@@ -20,6 +20,24 @@ namespace Survival.Fog
         [Tooltip("Top of the object (head). Seen if either this or checkHeight has a clear sight line. Below checkHeight = not used.")]
         public float topHeight = -1f;
 
+        [Header("Last-seen ghost (dynamic objects)")]
+        [Tooltip("When this goes out of sight, leave a faint ghost where it was last seen. Empty = no ghost.")]
+        public Material ghostMaterial;
+        [Tooltip("Seconds the ghost takes to fade out.")]
+        public float ghostTime = 3f;
+        [Tooltip("Seconds to fade out once the player looks at the ghost's spot and it is not there.")]
+        public float ghostClearTime = 0.35f;
+
+        GameObject _ghost;
+        Renderer[] _ghostRenderers;
+        float _ghostAge, _ghostLife;
+        Vector3 _ghostPos;
+        MaterialPropertyBlock _ghostMpb;
+        static readonly int ColorId = Shader.PropertyToID("_Color");
+
+        /// <summary>True while a last-seen ghost is shown (for tests).</summary>
+        public bool GhostVisible => _ghost && _ghost.activeSelf;
+
         FogOfWar _fog;
         Renderer[] _renderers;
         bool _shown = true;
@@ -42,7 +60,73 @@ namespace Survival.Fog
                 || (topHeight > checkHeight && _fog.CanSee(p + Vector3.up * topHeight, threshold));
             if (IsSeen) _everSeen = true;
             else if (_everSeen && _fog.Memory(transform.position) < 0.5f) _everSeen = false;
+            bool wasShown = _shown;
             Set(mode == Mode.Dynamic ? IsSeen : _everSeen);
+            if (mode == Mode.Dynamic && ghostMaterial)
+            {
+                if (wasShown && !_shown) ShowGhost();
+                else if (_shown) HideGhost();
+                UpdateGhost();
+            }
+        }
+
+        void OnDisable() => HideGhost();
+        void OnDestroy() { if (_ghost) Destroy(_ghost); }
+
+        // A frozen copy of the visible meshes at the spot where this was last seen.
+        void ShowGhost()
+        {
+            if (!_ghost)
+            {
+                _ghost = new GameObject(name + " (last seen)") { layer = 2 };
+                var list = new System.Collections.Generic.List<Renderer>();
+                foreach (var r in _renderers)
+                {
+                    var mf = r ? r.GetComponent<MeshFilter>() : null;
+                    if (!mf || !mf.sharedMesh) continue;
+                    var go = new GameObject(r.name) { layer = 2 };
+                    go.transform.SetParent(_ghost.transform, false);
+                    go.AddComponent<MeshFilter>().sharedMesh = mf.sharedMesh;
+                    var gr = go.AddComponent<MeshRenderer>();
+                    gr.sharedMaterial = ghostMaterial;
+                    gr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+                    gr.receiveShadows = false;
+                    list.Add(gr);
+                }
+                _ghostRenderers = list.ToArray();
+                _ghostMpb = new MaterialPropertyBlock();
+            }
+            // Copy the current pose of every part.
+            for (int i = 0, k = 0; i < _renderers.Length; i++)
+            {
+                var r = _renderers[i];
+                var mf = r ? r.GetComponent<MeshFilter>() : null;
+                if (!mf || !mf.sharedMesh) continue;
+                var t = _ghostRenderers[k++].transform;
+                t.SetPositionAndRotation(r.transform.position, r.transform.rotation);
+                t.localScale = r.transform.lossyScale;
+            }
+            _ghostPos = transform.position;
+            _ghostAge = 0f;
+            _ghostLife = ghostTime;
+            _ghost.SetActive(true);
+        }
+
+        void HideGhost() { if (_ghost) _ghost.SetActive(false); }
+
+        void UpdateGhost()
+        {
+            if (!_ghost || !_ghost.activeSelf) return;
+            // Looking at the spot and finding nothing there clears the ghost quickly.
+            if (_fog.CanSee(_ghostPos + Vector3.up * checkHeight, threshold))
+                _ghostLife = Mathf.Min(_ghostLife, _ghostAge + ghostClearTime);
+            _ghostAge += Time.deltaTime;
+            if (_ghostAge >= _ghostLife) { HideGhost(); return; }
+            float a = 1f - _ghostAge / _ghostLife;
+            var c = ghostMaterial.GetColor(ColorId);
+            c.a *= a * a * (3f - 2f * a);
+            _ghostMpb.SetColor(ColorId, c);
+            foreach (var gr in _ghostRenderers) gr.SetPropertyBlock(_ghostMpb);
         }
 
         void Set(bool show)

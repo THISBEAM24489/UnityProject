@@ -40,7 +40,7 @@ namespace Survival.World
         /// <summary>Open away from the given position, or close if already open.</summary>
         public void Toggle(Vector3 fromPosition)
         {
-            Noise.Emit(Center, noiseRadius, transform);
+            Noise.Emit(Center, noiseRadius, transform, Noise.Kind.Door);
             if (IsOpen) { IsOpen = false; _targetAngle = 0f; return; }
             Vector3 d = panelDirection.normalized;
             Vector3 normal = Vector3.Cross(Vector3.up, d);

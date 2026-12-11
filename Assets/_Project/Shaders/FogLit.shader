@@ -21,6 +21,7 @@ Shader "Survival/FogLit"
         [HideInInspector] _Dissolve ("Storey dissolve", Range(0, 1)) = 0
         [HideInInspector] _FogOverride ("Building exterior fog (-1 = per pixel)", Float) = -1
         [HideInInspector] _SeeThrough ("See-through copy (set by OccluderFader)", Float) = 0
+        _RimColor ("Rim light (characters; a = strength)", Color) = (1, 1, 1, 0)
         [Enum(UnityEngine.Rendering.BlendMode)] _SrcBlend ("Src blend (glass: SrcAlpha)", Float) = 1
         [Enum(UnityEngine.Rendering.BlendMode)] _DstBlend ("Dst blend (glass: OneMinusSrcAlpha)", Float) = 0
         [Toggle] _ZWrite ("Depth write (off for glass)", Float) = 1
@@ -39,7 +40,8 @@ Shader "Survival/FogLit"
             float _Fade;         // 0..1, set per renderer by OccluderFader when it hides the player
             float _Dissolve;     // 0..1, set per renderer by LevelVisibility when a storey or roof is cut away
             float _FogOverride;  // >= 0: whole-building exterior value from BuildingExterior (1 lit, 0.3 remembered, 0 dark)
-            float _SeeThrough;   // 1 on the transparent copy OccluderFader swaps in: fade with alpha instead of dither
+            float _SeeThrough;
+            half4 _RimColor;     // rim light so characters stand out (a = strength, 0 = off)   // 1 on the transparent copy OccluderFader swaps in: fade with alpha instead of dither
         CBUFFER_END
 
         float _CutEnabled;
@@ -350,6 +352,11 @@ Shader "Survival/FogLit"
                     lit = f < e
                         ? lerp(unseen, memory, f / e)
                         : lerp(memory, lit, saturate((f - e) / (1.0 - e)));
+                }
+                if (_RimColor.a > 0.001)
+                {
+                    half rim = 1.0 - saturate(dot(n, GetWorldSpaceNormalizeViewDir(i.positionWS)));
+                    lit += _RimColor.rgb * (_RimColor.a * rim * rim * rim);
                 }
                 return half4(lit, _SeeThrough > 0.5 ? 1.0 - seeFade : _BaseColor.a);
             }

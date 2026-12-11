@@ -76,6 +76,10 @@ namespace Survival.EditorTools
             _accent = Mat("PlayerFacing", shader, new Color(1f, 0.8f, 0.2f));
             _door = Mat("Door", shader, new Color(0.42f, 0.3f, 0.2f));
             _enemy = Mat("DummyEnemy", shader, new Color(0.9f, 0.2f, 0.18f));
+            // Rim lights so characters stand out against any fog style.
+            _player.SetColor("_RimColor", new Color(0.75f, 0.9f, 1f, 1.1f));
+            _enemy.SetColor("_RimColor", new Color(1f, 0.8f, 0.7f, 0.9f));
+            _ghost = GhostMat();
             _loot = Mat("Loot", shader, new Color(1f, 0.78f, 0.15f));
             _player.SetFloat("_NoCut", 1f);
             _accent.SetFloat("_NoCut", 1f);
@@ -200,7 +204,8 @@ namespace Survival.EditorTools
             };
             var markers = fog.gameObject.AddComponent<NoiseMarkers>();
             markers.fog = fog;
-            markers.markerMaterial = UnlitMat("NoiseMarker", new Color(1f, 0.55f, 0.15f));
+            markers.markerMaterial = RippleMat("NoiseMarker", new Color(1f, 0.55f, 0.15f, 0.9f));
+            markers.gunshotMaterial = RippleMat("NoiseMarkerGunshot", new Color(1f, 0.25f, 0.2f, 0.95f));
 
             // Room lights (warm, local shadows near the player) and a gentle colour grade.
             var lightsRoot = Child("RoomLights", house);
@@ -369,6 +374,36 @@ namespace Survival.EditorTools
             hide.mode = FogHideable.Mode.Dynamic;
             hide.checkHeight = 1.0f;
             hide.topHeight = 1.7f;
+            hide.ghostMaterial = _ghost;
+        }
+
+        static Material _ghost;
+
+        /// <summary>Flat colour drawn over everything, so sound ripples behind walls stay visible.</summary>
+        static Material RippleMat(string name, Color c)
+        {
+            string path = $"{MatDir}/{name}.mat";
+            AssetDatabase.DeleteAsset(path);
+            var m = new Material(Shader.Find("Survival/XRaySilhouette")) { name = name };
+            m.SetColor("_Color", c);
+            m.SetFloat("_ZTest", (float)UnityEngine.Rendering.CompareFunction.Always);
+            m.SetFloat("_Fill", 1f);
+            m.renderQueue = 3100;
+            AssetDatabase.CreateAsset(m, path);
+            return m;
+        }
+
+        /// <summary>Faint red see-through ghost left where an enemy was last seen.</summary>
+        static Material GhostMat()
+        {
+            const string path = "Assets/_Project/Materials/EnemyGhost.mat";
+            AssetDatabase.DeleteAsset(path);
+            var m = new Material(Shader.Find("Survival/XRaySilhouette")) { name = "EnemyGhost" };
+            m.SetColor("_Color", new Color(1f, 0.35f, 0.3f, 0.6f));
+            m.SetFloat("_ZTest", (float)UnityEngine.Rendering.CompareFunction.LessEqual);
+            m.SetFloat("_Fill", 0.3f);
+            AssetDatabase.CreateAsset(m, path);
+            return m;
         }
 
         static void Loot(Transform root, float px, float py)
