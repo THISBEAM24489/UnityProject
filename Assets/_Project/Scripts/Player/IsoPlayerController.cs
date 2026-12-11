@@ -19,6 +19,8 @@ namespace Survival.Player
         public float acceleration = 20f;
         public float turnSpeed = 900f;
         public float gravity = -20f;
+        [Tooltip("Let the animation clips move the player (Animator root motion via PlayerAnimator). Input still picks the direction and gait; the clips set the speed. Off = the speeds above move the player and the clips play in place.")]
+        public bool useRootMotion = false;
 
         [Header("Stance")]
         public float standHeight = 1.8f;
@@ -42,12 +44,19 @@ namespace Survival.Player
         InputAction _crouch;
         CharacterController _cc;
         Vector3 _velocity;
+        Vector3 _rootVelocity;
         float _verticalSpeed;
         float _mouseAimTimer;
         float _height;
         Camera _cam;
 
-        public Vector3 Velocity => _velocity;
+        /// <summary>Horizontal velocity the player really moves at (from root motion when that drives it).</summary>
+        public Vector3 Velocity => RootMotionActive ? _rootVelocity : _velocity;
+        /// <summary>Horizontal velocity asked for by the input, with acceleration (what the animation blends from).</summary>
+        public Vector3 DesiredVelocity => _velocity;
+        /// <summary>Set by PlayerAnimator while it is ready to move the player with root motion.</summary>
+        public bool RootMotionReceiver { get; set; }
+        public bool RootMotionActive => useRootMotion && RootMotionReceiver && isActiveAndEnabled;
         /// <summary>Sprint held while actually moving (and not aiming or crouching).</summary>
         public bool IsSprinting { get; private set; }
         /// <summary>Aim down sights held: right mouse, gamepad left trigger, or the mobile AIM button.</summary>
@@ -124,10 +133,20 @@ namespace Survival.Player
             if (_cc.isGrounded && _verticalSpeed < 0f) _verticalSpeed = -2f;
             _verticalSpeed += gravity * dt;
 
-            _cc.Move((_velocity + Vector3.up * _verticalSpeed) * dt);
+            // With root motion the single Move happens in ApplyRootMotion (Animator update), so isGrounded stays valid.
+            if (!RootMotionActive) _cc.Move((_velocity + Vector3.up * _verticalSpeed) * dt);
 
             UpdateStance(dt);
             UpdateFacing(moveDir, dt);
+        }
+
+        /// <summary>Moves the player by an animation's horizontal root motion plus gravity. Called from OnAnimatorMove.</summary>
+        public void ApplyRootMotion(Vector3 delta, float dt)
+        {
+            if (!RootMotionActive || dt <= 0f) return;
+            delta.y = 0f;
+            _cc.Move(delta + Vector3.up * _verticalSpeed * dt);
+            _rootVelocity = delta / dt;
         }
 
         void UpdateStance(float dt)

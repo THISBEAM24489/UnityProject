@@ -99,15 +99,18 @@ namespace Survival.Player
             for (int i = 0; i < sh.Count; i++) _twistShare[i] = sh[i] / Mathf.Max(0.01f, total);
         }
 
+        void OnEnable() { if (controller) controller.RootMotionReceiver = true; }
+
         void OnDisable()
         {
+            if (controller) controller.RootMotionReceiver = false;
             if (_root) transform.rotation = _root.rotation;
         }
 
         void Update()
         {
             float dt = Time.deltaTime;
-            Vector3 v = Quaternion.Euler(0f, -_modelYaw, 0f) * controller.Velocity;
+            Vector3 v = Quaternion.Euler(0f, -_modelYaw, 0f) * controller.DesiredVelocity;
             v.y = 0f;
             v *= strideScale;
             _speed = v.magnitude;
@@ -139,9 +142,10 @@ namespace Survival.Player
         {
             // The blend's own root speed (at playback 1) against the speed the controller really moves.
             float target = 1f;
-            float ground = controller.Velocity.magnitude;
+            float ground = controller.DesiredVelocity.magnitude;
             float clip = _anim.velocity.magnitude / Mathf.Max(0.01f, _anim.speed);
-            if (matchStrideSpeed && st.tagHash == LocomotionTag && ground > 0.5f && clip > 0.3f)
+            // With root motion the clips set the speed, so they always play at their own rate.
+            if (matchStrideSpeed && !controller.useRootMotion && st.tagHash == LocomotionTag && ground > 0.5f && clip > 0.3f)
                 target = Mathf.Clamp(ground / clip, strideSpeedRange.x, strideSpeedRange.y);
             _playback = Mathf.MoveTowards(_playback, target, 2f * dt);
             _anim.speed = _playback;
@@ -149,6 +153,8 @@ namespace Survival.Player
 
         void OnAnimatorMove()
         {
+            if (controller.RootMotionActive) controller.ApplyRootMotion(_anim.deltaPosition, Time.deltaTime);
+
             // Horizontal root motion is discarded: the controller moves the player. A turn clip's own yaw varies
             // with the retarget, so the body is turned by the clip's progress instead and always lands on the aim.
             var st = _anim.GetCurrentAnimatorStateInfo(0);
