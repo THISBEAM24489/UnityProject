@@ -56,6 +56,8 @@ namespace Survival.Player
         static readonly int Grounded = Animator.StringToHash("Grounded");
         static readonly int TurnTag = Animator.StringToHash("Turn");
         static readonly int LocomotionTag = Animator.StringToHash("Locomotion");
+        static readonly int GrabbedTag = Animator.StringToHash("Grabbed");
+        static readonly int KnockbackTag = Animator.StringToHash("Knockback");
 
         Animator _anim;
         CharacterController _cc;
@@ -153,7 +155,14 @@ namespace Survival.Player
 
         void OnAnimatorMove()
         {
-            if (controller.RootMotionActive) controller.ApplyRootMotion(_anim.deltaPosition, Time.deltaTime);
+            if (controller.RootMotionActive)
+            {
+                // Grab and knockback clips: PlayerHealth places the player itself, so only gravity applies.
+                int tag = _anim.GetCurrentAnimatorStateInfo(0).tagHash;
+                bool held = tag == GrabbedTag || tag == KnockbackTag
+                    || (_anim.IsInTransition(0) && _anim.GetNextAnimatorStateInfo(0).tagHash is var n && (n == GrabbedTag || n == KnockbackTag));
+                controller.ApplyRootMotion(held ? Vector3.zero : _anim.deltaPosition, Time.deltaTime);
+            }
 
             // Horizontal root motion is discarded: the controller moves the player. A turn clip's own yaw varies
             // with the retarget, so the body is turned by the clip's progress instead and always lands on the aim.

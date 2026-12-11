@@ -26,12 +26,30 @@ namespace Survival.Player
         public float holdDistance = 0.75f;
         [Tooltip("Seconds to pull the player into place.")]
         public float snapTime = 0.15f;
-        [Tooltip("How far the player is pushed back when released.")]
-        public float releaseKnockback = 0.7f;
+        [Tooltip("Knockback distance when the zombie lets go or the player breaks free.")]
+        public float releaseKnockback = 1f;
         [Tooltip("Mashing the break-free key escapes the grab early.")]
         public bool breakFreeEnabled = true;
         [Tooltip("Presses needed to break free.")]
         public int breakFreePresses = 7;
+
+        [Header("Knockback")]
+        [Tooltip("Seconds the knockback slide takes (it eases out, like the stagger clip's steps back).")]
+        public float knockbackTime = 0.8f;
+        [Tooltip("Seconds input stays locked by a stagger in open space.")]
+        public float staggerLockTime = 1.1f;
+        [Tooltip("Seconds input stays locked after slamming into a wall.")]
+        public float wallImpactLockTime = 0.9f;
+        [Tooltip("Seconds slumped against the wall, dazed, after a hard hit.")]
+        public float dazedTime = 1.5f;
+        [Tooltip("Seconds to blend from the slump back up to standing.")]
+        public float getUpTime = 0.5f;
+        [Tooltip("At or below this health every knockback into a wall is a hard one (slump).")]
+        public int hardHitHealth = 30;
+        [Tooltip("Camera shake for hitting a wall (degrees).")]
+        public float wallShake = 1.4f;
+        [Tooltip("What the player can be knocked into (the player and zombies sit on Ignore Raycast).")]
+        public LayerMask obstacleMask = ~(1 << 2);
 
         [Header("Death")]
         [Tooltip("Seconds after death before the scene restarts by itself (0 = only on R).")]
@@ -46,9 +64,20 @@ namespace Survival.Player
         /// <summary>Damage taken (amount, attacker position).</summary>
         public event Action<int, Vector3> Damaged;
         public event Action Died;
+        /// <summary>The player was knocked into an obstacle (contact point). Hook a thud sound here.</summary>
+        public event Action<Vector3> WallHit;
+
+        enum Knock { None = 0, Stagger = 1, Impact = 2, Slump = 3 }
+        Knock _kb;
+        float _kbT, _kbDist, _kbDone;
+        bool _kbHard, _grabHurt;
+        /// <summary>Being knocked back, against a wall, or slumped (input locked).</summary>
+        public bool IsKnockedBack => _kb != Knock.None;
+        public bool IsSlumped => _kb == Knock.Slump;
 
         static readonly int GrabbedId = Animator.StringToHash("Grabbed");
         static readonly int HitId = Animator.StringToHash("Hit");
+        static readonly int KnockId = Animator.StringToHash("Knock");
         static readonly int DieId = Animator.StringToHash("Die");
         static readonly int DeathIndexId = Animator.StringToHash("DeathIndex");
 
@@ -56,8 +85,10 @@ namespace Survival.Player
         Animator _anim;
         CameraShake _shake;
         ZombieAI _grabber;
-        float _grabTime, _grabLength, _deadTime, _knock;
+        float _grabTime, _grabLength, _deadTime;
         Vector3 _knockDir;
+        CharacterController _cc;
+        static readonly RaycastHit[] Hits = new RaycastHit[12];
         int _presses;
         InputAction _struggle, _restart;
 
@@ -65,6 +96,7 @@ namespace Survival.Player
         {
             Current = maxHealth;
             _pc = GetComponent<IsoPlayerController>();
+            _cc = GetComponent<CharacterController>();
             _anim = GetComponentInChildren<Animator>();
             _struggle = new InputAction("BreakFree", InputActionType.Button);
             _struggle.AddBinding("<Keyboard>/space");
@@ -94,6 +126,7 @@ namespace Survival.Player
             if (_shake) _shake.Shake(shakeAngle * Mathf.Clamp(amount / 15f, 0.6f, 2f), shakeTime);
             Damaged?.Invoke(amount, from);
             if (Current == 0) { Die(from); return; }
+            if (IsGrabbed) _grabHurt = true;
             // Upper-body flinch (its own layer, so the legs keep walking); the grab has its own clip.
             if (_anim && !IsGrabbed) _anim.SetTrigger(HitId);
         }
@@ -104,7 +137,8 @@ namespace Survival.Player
         /// </summary>
         public bool BeginGrab(ZombieAI zombie, float seconds)
         {
-            if (IsDead || IsGrabbed || !zombie) return false;
+            if (IsDead || IsGrabbed || IsKnockedBack || !zombie) return false;
+            _grabHurt = false;
             _grabber = zombie;
             _grabTime = 0f;
             _grabLength = seconds;
@@ -122,23 +156,16 @@ namespace Survival.Player
             _grabber = null;
             if (_anim) _anim.SetBool(GrabbedId, false);
             if (!IsDead && _pc) _pc.InputLocked = false;
-            if (knockback && z)
-            {
-                _knockDir = Flat(transform.position - z.transform.position).normalized;
-                _knock = releaseKnockback;
-            }
+            // A headbutt that landed (or low health) slams the player hard: a wall then means a dazed slump.
+            if (knockback && z && !IsDead)
+                Knockback(Flat(transform.position - z.transform.position), releaseKnockback, _grabHurt || Current <= hardHitHealth);
         }
 
         void Update()
         {
             float dt = Time.deltaTime;
             if (IsGrabbed) UpdateGrab(dt);
-            if (_knock > 0f && _pc)
-            {
-                float step = Mathf.Min(_knock, releaseKnockback * 4f * dt);
-                _knock -= step;
-                _pc.Push(_knockDir * step);
-            }
+            if (_kb != Knock.None) UpdateKnockback(dt);
             if (IsDead && autoRestartDelay > 0f && (_deadTime += dt) > autoRestartDelay) Restart();
         }
 
@@ -166,9 +193,111 @@ namespace Survival.Player
             if (_grabTime >= _grabLength) EndGrab(true);
         }
 
+        /// <summary>
+        /// Knocks the player <paramref name="distance"/> metres along <paramref name="direction"/> with the stagger clip,
+        /// input locked. Hitting an obstacle stops it flush against the surface with the wall-impact clip, or, when
+        /// <paramref name="hard"/>, a dazed slump down the wall for <see cref="dazedTime"/>.
+        /// </summary>
+        public void Knockback(Vector3 direction, float distance, bool hard)
+        {
+            if (IsDead || IsGrabbed) return;
+            direction = Flat(direction);
+            if (direction.sqrMagnitude < 1e-4f) direction = -transform.forward;
+            _knockDir = direction.normalized;
+            _kbDist = Mathf.Max(0f, distance);
+            _kbHard = hard || Current <= hardHitHealth;
+            _kbT = _kbDone = 0f;
+            // The stagger clip reels backwards: face away from the push.
+            transform.rotation = Quaternion.LookRotation(-_knockDir);
+            if (_pc) _pc.InputLocked = true;
+            SetKnock(Knock.Stagger);
+        }
+
+        void SetKnock(Knock k)
+        {
+            _kb = k;
+            _kbT = 0f;
+            if (_anim) _anim.SetInteger(KnockId, (int)k);
+        }
+
+        void UpdateKnockback(float dt)
+        {
+            _kbT += dt;
+            switch (_kb)
+            {
+                case Knock.Stagger:
+                {
+                    float t = Mathf.Clamp01(_kbT / Mathf.Max(0.01f, knockbackTime));
+                    float target = _kbDist * (1f - (1f - t) * (1f - t)); // eases out like the stagger steps
+                    float step = target - _kbDone;
+                    if (step > 0f)
+                    {
+                        if (SweepObstacle(step, out var hit))
+                        {
+                            float move = Mathf.Max(0f, hit.distance - 0.02f);
+                            if (_pc) _pc.Push(_knockDir * move);
+                            HitWall(hit);
+                            return;
+                        }
+                        if (_pc) _pc.Push(_knockDir * step);
+                        _kbDone = target;
+                    }
+                    if (_kbT >= staggerLockTime) EndKnockback(getUpTime * 0.5f);
+                    break;
+                }
+                case Knock.Impact:
+                    if (_kbT >= wallImpactLockTime) EndKnockback(0.25f);
+                    break;
+                case Knock.Slump:
+                    if (_kbT >= dazedTime) EndKnockback(getUpTime);
+                    break;
+            }
+        }
+
+        // Capsule sweep along the knockback, ignoring triggers, the player itself, zombies and open doors.
+        bool SweepObstacle(float distance, out RaycastHit best)
+        {
+            best = default;
+            if (!_cc) return false;
+            float r = _cc.radius * 0.95f;
+            Vector3 c = transform.TransformPoint(_cc.center);
+            float half = Mathf.Max(0f, _cc.height * 0.5f - _cc.radius);
+            Vector3 a = c + Vector3.up * (half + 0.05f), b = c - Vector3.up * Mathf.Max(0f, half - _cc.stepOffset);
+            int n = Physics.CapsuleCastNonAlloc(a, b, r, _knockDir, Hits, distance + 0.05f, obstacleMask, QueryTriggerInteraction.Ignore);
+            float nearest = float.MaxValue;
+            for (int i = 0; i < n; i++)
+            {
+                var h = Hits[i];
+                if (h.distance <= 0f || h.collider.transform.root == transform.root) continue;
+                if (h.collider.GetComponentInParent<ZombieAI>()) continue;
+                var door = h.collider.GetComponentInParent<Door>();
+                if (door && door.IsOpen) continue;
+                if (Vector3.Dot(h.normal, _knockDir) > -0.2f) continue; // grazing, not facing the push
+                if (h.distance < nearest) { nearest = h.distance; best = h; }
+            }
+            return nearest < float.MaxValue;
+        }
+
+        void HitWall(RaycastHit hit)
+        {
+            // Back flush to the surface: face straight out of it.
+            Vector3 away = Flat(hit.normal);
+            if (away.sqrMagnitude > 1e-4f) transform.rotation = Quaternion.LookRotation(away.normalized);
+            if (_shake) _shake.Shake(wallShake, 0.3f);
+            WallHit?.Invoke(hit.point);
+            SetKnock(_kbHard ? Knock.Slump : Knock.Impact);
+        }
+
+        void EndKnockback(float blend)
+        {
+            SetKnock(Knock.None);
+            if (!IsDead && !IsGrabbed && _pc) _pc.InputLocked = false;
+        }
+
         void Die(Vector3 from)
         {
             IsDead = true;
+            if (_kb != Knock.None) SetKnock(Knock.None);
             _deadTime = 0f;
             if (IsGrabbed) EndGrab(false);
             if (_pc) _pc.InputLocked = true;

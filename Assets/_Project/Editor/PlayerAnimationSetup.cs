@@ -104,6 +104,19 @@ namespace Survival.EditorTools
         /// Player reaction clips (Mixamo, X Bot rig) in <see cref="ReactionDir"/>: player_grabbed_bitten (held by a
         /// zombie) and player_hit_rifle (upper-body flinch). Humanoid with the X Bot avatar, played in place.
         /// </summary>
+        /// <summary>Root travel (m) and length (s) of a reaction clip, for code that moves the player alongside it.</summary>
+        public static string ReactionInfo()
+        {
+            var sb = new StringBuilder();
+            foreach (var g in AssetDatabase.FindAssets("t:Model", new[] { ReactionDir }))
+            {
+                string p = AssetDatabase.GUIDToAssetPath(g);
+                var c = AssetDatabase.LoadAllAssetsAtPath(p).OfType<AnimationClip>().FirstOrDefault(x => !x.name.StartsWith("__preview"));
+                if (c) sb.AppendLine($"{c.name}: {c.length:F2} s, root {c.averageSpeed * c.length:F2} m, loop {c.isLooping}");
+            }
+            return sb.ToString();
+        }
+
         public static string ImportReactionClips()
         {
             var avatar = AssetDatabase.LoadAllAssetsAtPath(AvatarModel).OfType<Avatar>().FirstOrDefault();
@@ -123,7 +136,12 @@ namespace Survival.EditorTools
                 c.name = n; c.loopTime = false; c.loopPose = false;
                 c.lockRootRotation = true; c.keepOriginalOrientation = true;
                 c.lockRootHeightY = true; c.keepOriginalPositionY = true;
-                c.lockRootPositionXZ = true; c.keepOriginalPositionXZ = true; // in place: the grab holds the player, a hit must not shove
+                // Grab and flinch play in place (the grab holds the player, a hit must not shove). The knockback clips
+                // keep their travel as root motion, which PlayerAnimator discards: PlayerHealth moves the player
+                // the same distance itself, stopping at walls.
+                bool inPlace = n == "player_grabbed_bitten" || n == "player_hit_rifle";
+                c.lockRootPositionXZ = inPlace; c.keepOriginalPositionXZ = inPlace;
+                c.loopTime = c.loopPose = n == "player_wall_slump_dazed";
                 mi.clipAnimations = new[] { c };
                 mi.SaveAndReimport();
                 sb.Append(n).Append(' ');
@@ -296,6 +314,22 @@ namespace Survival.EditorTools
             var gt = sm.AddAnyStateTransition(grab); gt.AddCondition(C, 0, "Grabbed"); gt.duration = 0.12f; gt.canTransitionToSelf = false;
             To(grab, stand, 0.25f, (N, 0, "Grabbed"), (N, 0, "Crouch"));
             To(grab, crouch, 0.25f, (N, 0, "Grabbed"), (C, 0, "Crouch"));
+
+            // Knockback (PlayerHealth sets Knock: 1 stagger, 2 back into a wall, 3 slumped dazed against it, 0 done).
+            ac.AddParameter("Knock", AnimatorControllerParameterType.Int);
+            var knocks = new[] { ("Stagger", "player_knockback_stagger", 1, 0.1f, 0.3f), ("WallImpact", "player_wall_impact", 2, 0.08f, 0.3f), ("WallSlump", "player_wall_slump_dazed", 3, 0.35f, 0.5f) };
+            for (int i = 0; i < knocks.Length; i++)
+            {
+                var (name, clipName, value, inDur, outDur) = knocks[i];
+                var clip = OptionalClip($"{ReactionDir}/{clipName}.fbx", clipName);
+                if (!clip) continue;
+                var s = State(sm, name, clip, new Vector2(1200, 380 + i * 70), "Knockback");
+                s.iKOnFeet = name != "WallSlump";
+                var t = sm.AddAnyStateTransition(s); t.duration = inDur; t.canTransitionToSelf = false;
+                t.AddCondition(AnimatorConditionMode.Equals, value, "Knock");
+                To(s, stand, outDur, (AnimatorConditionMode.Equals, 0, "Knock"), (N, 0, "Crouch"));
+                To(s, crouch, outDur, (AnimatorConditionMode.Equals, 0, "Knock"), (C, 0, "Crouch"));
+            }
 
             // Upper-body hit flinch on its own layer, so the legs keep moving.
             var hitClip = OptionalClip($"{ReactionDir}/player_hit_rifle.fbx", "player_hit_rifle");
