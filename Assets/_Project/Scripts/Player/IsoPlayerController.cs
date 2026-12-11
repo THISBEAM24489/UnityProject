@@ -20,7 +20,7 @@ namespace Survival.Player
         public float turnSpeed = 900f;
         public float gravity = -20f;
         [Tooltip("Let the animation clips move the player (Animator root motion via PlayerAnimator). Input still picks the direction and gait; the clips set the speed. Off = the speeds above move the player and the clips play in place.")]
-        public bool useRootMotion = false;
+        public bool useRootMotion = true;
 
         [Header("Stance")]
         public float standHeight = 1.8f;

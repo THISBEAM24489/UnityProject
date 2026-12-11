@@ -76,6 +76,7 @@ namespace Survival.EditorTools
             // The capsule was squashed for crouching; the model crouches with its knees instead.
             Undo.RecordObject(controller, "Player model");
             controller.visual = null;
+            controller.useRootMotion = true; // the clips move the player; untick for in-place animation
 
             EditorSceneManager.MarkSceneDirty(player.gameObject.scene);
             return $"player model = {kept} (scale {scale}), layer {LayerMask.LayerToName(layer)}";
