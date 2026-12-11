@@ -68,7 +68,7 @@ namespace Survival.EditorTools
             _wall = Mat("Wall", shader, new Color(0.9f, 0.9f, 0.88f));
             _glass = GlassMat(shader);
             _porch = Mat("Porch", shader, new Color(0.55f, 0.56f, 0.58f));
-            _ground = Mat("Ground", shader, new Color(0.45f, 0.55f, 0.36f));   // sunny grass
+            _ground = Mat("Ground", shader, new Color(0.38f, 0.43f, 0.31f));   // natural grass, not a bright green highlight
             _furniture = Mat("Furniture", shader, new Color(0.55f, 0.44f, 0.34f));
             _soft = Mat("Soft", shader, new Color(0.45f, 0.5f, 0.6f));
             _tile = Mat("Tile", shader, new Color(0.7f, 0.76f, 0.78f));
@@ -78,6 +78,7 @@ namespace Survival.EditorTools
             _enemy = Mat("DummyEnemy", shader, new Color(0.9f, 0.2f, 0.18f));
             // Rim lights so characters stand out against any fog style.
             _player.SetColor("_RimColor", new Color(0.75f, 0.9f, 1f, 1.1f));
+            _player.SetFloat("_FogIgnore", 1f); _enemy.SetFloat("_FogIgnore", 1f);
             _enemy.SetColor("_RimColor", new Color(1f, 0.8f, 0.7f, 0.9f));
             _ghost = GhostMat();
             _loot = Mat("Loot", shader, new Color(1f, 0.78f, 0.15f));
@@ -637,7 +638,7 @@ namespace Survival.EditorTools
             AssetDatabase.CreateAsset(profile, path);
             var tm = profile.Add<Tonemapping>(true); tm.mode.Override(TonemappingMode.ACES);
             var ca = profile.Add<ColorAdjustments>(true);
-            ca.postExposure.Override(0.6f); ca.contrast.Override(6f); ca.saturation.Override(12f);
+            ca.postExposure.Override(0.6f); ca.contrast.Override(6f); ca.saturation.Override(5f);
             var wb = profile.Add<WhiteBalance>(true); wb.temperature.Override(3f);
             var bloom = profile.Add<Bloom>(true);
             bloom.threshold.Override(1.0f); bloom.intensity.Override(0.35f); bloom.scatter.Override(0.6f);

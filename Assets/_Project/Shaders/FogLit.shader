@@ -22,6 +22,7 @@ Shader "Survival/FogLit"
         [HideInInspector] _FogOverride ("Building exterior fog (-1 = per pixel)", Float) = -1
         [HideInInspector] _SeeThrough ("See-through copy (set by OccluderFader)", Float) = 0
         _RimColor ("Rim light (characters; a = strength)", Color) = (1, 1, 1, 0)
+        [Toggle] _FogIgnore ("Keep out of the fog grade (characters)", Float) = 0
         [Enum(UnityEngine.Rendering.BlendMode)] _SrcBlend ("Src blend (glass: SrcAlpha)", Float) = 1
         [Enum(UnityEngine.Rendering.BlendMode)] _DstBlend ("Dst blend (glass: OneMinusSrcAlpha)", Float) = 0
         [Toggle] _ZWrite ("Depth write (off for glass)", Float) = 1
@@ -41,7 +42,8 @@ Shader "Survival/FogLit"
             float _Dissolve;     // 0..1, set per renderer by LevelVisibility when a storey or roof is cut away
             float _FogOverride;  // >= 0: whole-building exterior value from BuildingExterior (1 lit, 0.3 remembered, 0 dark)
             float _SeeThrough;
-            half4 _RimColor;     // rim light so characters stand out (a = strength, 0 = off)   // 1 on the transparent copy OccluderFader swaps in: fade with alpha instead of dither
+            half4 _RimColor;     // rim light so characters stand out (a = strength, 0 = off)
+            float _FogIgnore;    // 1 = characters: never graded by the fog (they are hidden by FogHideable instead)   // 1 on the transparent copy OccluderFader swaps in: fade with alpha instead of dither
         CBUFFER_END
 
         float _CutEnabled;
@@ -249,7 +251,7 @@ Shader "Survival/FogLit"
                 #endif
                 half3 lit = _BaseColor.rgb * incoming;
 
-                if (_FogEnabled > 0.5)
+                if (_FogEnabled > 0.5 && _FogIgnore < 0.5)
                 {
                     half sight, explored;
                     if (_FogVision.y > 0.5)
@@ -270,8 +272,14 @@ Shader "Survival/FogLit"
                         if (any(muv < 0.0) || any(muv > 1.0)) mem = 0;
                         float mW = max(fwidth(mem.r), _FogMap.w > 0.5 ? 0.15 : 0.02);
                         explored = smoothstep(0.5 - mW, 0.5 + mW, mem.r) * saturate(mem.g);
-                        // Ground that just left sight fades out over a moment (visual only).
-                        sight = max(sight, mem.b * mem.b * (3.0 - 2.0 * mem.b));
+                        // Newly seen ground fades in (mem.a) and ground that just left sight fades out (mem.b),
+                        // so turning and crouching never pop or flicker. Visual only.
+                        half reveal = mem.a * mem.a * (3.0 - 2.0 * mem.a);
+                        sight = max(min(sight, reveal), mem.b * mem.b * (3.0 - 2.0 * mem.b));
+                        // The visible area is the normal scene: peripheral vision is shown almost fully lit
+                        // (gameplay still uses its lower level).
+                        half peri = max(_FogCone2.y, 0.05);
+                        sight = saturate(sight / peri) * lerp(0.9, 1.0, saturate((sight - peri) / max(1.0 - peri, 1e-3)));
                     }
                     else
                     {
@@ -326,12 +334,15 @@ Shader "Survival/FogLit"
                         // Tactical map: remembered = faded real colours with light wall-top outlines;
                         // never seen = a dark, slowly drifting mist with only a hint of the layout.
                         half wallSide = 1.0 - abs(n.y);
-                        half3 faded = lerp(grey.xxx, refLit, _FogMap.x) * _FogMap.y * lerp(1.0, 0.7, wallSide);
+                        // Remembered: dim, mostly grey, shifted cool (blue-grey).
+                        half3 faded = lerp(grey.xxx, refLit, _FogMap.x) * _FogMap.y * lerp(1.0, 0.7, wallSide) * half3(0.86, 0.94, 1.1);
                         half wallTop = step(0.9, n.y) * step(_FogEdge.z + 1.2, i.positionWS.y) * step(i.positionWS.y, _FogEdge.z + 2.6); // wall tops of this storey only
                         memory = lerp(faded, _FogOutline.rgb, wallTop * 0.85);
                         half mist = Mist(i.positionWS.xz);
                         half3 mistCol = _FogMist.rgb * (1.0 + _FogMap.z * (mist * 2.0 - 1.0));
-                        unseen = mistCol + dimmed * 0.06 + wallTop * 0.05;
+                        // Never seen: near black with a subtle mist; wall caps keep a minimum brightness so rooms read.
+                        unseen = mistCol + dimmed * 0.04;
+                        unseen = lerp(unseen, _FogOutline.rgb * 0.3, wallTop * 0.8);
                     }
 
                     if (_FogBlue.w > 0.5)

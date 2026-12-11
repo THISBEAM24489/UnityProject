@@ -55,7 +55,9 @@ namespace Survival.Fog
         [Tooltip("Lag of the cone behind the player's turn, in seconds (time constant: about 90% of a quick turn after 2.3x this). 0 = snaps.")]
         public float turnSmoothTime = 0.045f;
         [Tooltip("Seconds ground takes to fade from in sight to remembered when it leaves your view (visual only; gameplay stays exact).")]
-        public float sightFadeOutTime = 0.3f;
+        public float sightFadeOutTime = 0.5f;
+        [Tooltip("Seconds newly seen ground takes to fade in (visual only). Hiding is slower than revealing, which feels natural.")]
+        public float sightFadeInTime = 0.15f;
 
         [Header("Peripheral and close awareness")]
         public float peripheralAngle = 180f;
@@ -110,15 +112,15 @@ namespace Survival.Fog
 
         [Header("Tactical map")]
         [Tooltip("How much of their real colour remembered areas keep (0 = grey, 1 = full colour).")]
-        [Range(0f, 1f)] public float mapMemoryColour = 0.45f;
+        [Range(0f, 1f)] public float mapMemoryColour = 0.2f;
         [Tooltip("Brightness of remembered areas compared with in sight.")]
-        [Range(0f, 1f)] public float mapMemoryBrightness = 0.55f;
+        [Range(0f, 1f)] public float mapMemoryBrightness = 0.5f;
         [Tooltip("Colour of the light outline on remembered wall tops.")]
         public Color mapWallOutline = new Color(0.85f, 0.87f, 0.9f);
         [Tooltip("Colour of the mist over never-seen areas.")]
-        public Color mapMistColour = new Color(0.24f, 0.26f, 0.29f);
+        public Color mapMistColour = new Color(0.11f, 0.12f, 0.15f);
         [Tooltip("How much the mist brightness varies as it drifts (0 = flat).")]
-        [Range(0f, 1f)] public float mapMistVariation = 0.5f;
+        [Range(0f, 1f)] public float mapMistVariation = 0.3f;
         [Tooltip("Mist drift speed (m/s).")]
         public float mapMistSpeed = 0.25f;
         [Tooltip("Width of the soft edge at the sides of wall shadows and doorways (m). Visual only.")]
@@ -698,6 +700,7 @@ namespace Survival.Fog
                 int src = _memCur[f], dst = 1 - src;
                 _cmd.SetGlobalTexture(FogMemPrevId, _memRT[f, src]);
                 _cmd.SetGlobalVector(MemPassId, new Vector4(decayG, decayB, hold, f == _floor ? 1f : 0f));
+                _cmd.SetGlobalVector("_MemPass2", new Vector4(Time.deltaTime / Mathf.Max(0.01f, sightFadeInTime), 0f, 0f, 0f));
                 _cmd.SetRenderTarget(_memRT[f, dst]);
                 _cmd.DrawProcedural(Matrix4x4.identity, _visMat, 2, MeshTopology.Triangles, 3);
                 _memCur[f] = dst;

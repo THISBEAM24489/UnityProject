@@ -20,6 +20,9 @@ namespace Survival.Fog
         [Tooltip("Top of the object (head). Seen if either this or checkHeight has a clear sight line. Below checkHeight = not used.")]
         public float topHeight = -1f;
 
+        [Tooltip("Seconds a dynamic object takes to dissolve in or out at the edge of sight (0 = instant).")]
+        public float dissolveTime = 0.15f;
+
         [Header("Last-seen ghost (dynamic objects)")]
         [Tooltip("When this goes out of sight, leave a faint ghost where it was last seen. Empty = no ghost.")]
         public Material ghostMaterial;
@@ -49,7 +52,9 @@ namespace Survival.Fog
         {
             _fog = FindFirstObjectByType<FogOfWar>();
             _renderers = GetComponentsInChildren<Renderer>(true);
-            Set(false);
+            _vis = 0f;
+            foreach (var r in _renderers) if (r) r.enabled = false;
+            _shown = false;
         }
 
         void LateUpdate()
@@ -129,11 +134,30 @@ namespace Survival.Fog
             foreach (var gr in _ghostRenderers) gr.SetPropertyBlock(_ghostMpb);
         }
 
+        float _vis = 1f;
+        MaterialPropertyBlock _mpb;
+        static readonly int DissolveId = Shader.PropertyToID("_Dissolve");
+
         void Set(bool show)
         {
-            if (show == _shown) return;
+            // Static objects (and dissolveTime 0) switch at once; dynamic ones dissolve over dissolveTime.
+            bool fade = mode == Mode.Dynamic && dissolveTime > 0f && _fog;
+            float target = show ? 1f : 0f;
+            _vis = fade ? Mathf.MoveTowards(_vis, target, Time.deltaTime / dissolveTime) : target;
+            bool on = _vis > 0f;
+            _mpb ??= new MaterialPropertyBlock();
+            foreach (var r in _renderers)
+            {
+                if (!r) continue;
+                if (r.enabled != on) r.enabled = on;
+                if (fade && r.sharedMaterial && r.sharedMaterial.HasProperty(DissolveId))
+                {
+                    r.GetPropertyBlock(_mpb);
+                    _mpb.SetFloat(DissolveId, 1f - _vis);
+                    r.SetPropertyBlock(_mpb);
+                }
+            }
             _shown = show;
-            foreach (var r in _renderers) if (r) r.enabled = show;
         }
     }
 }

@@ -93,6 +93,7 @@ Shader "Hidden/Survival/FogVision"
             float4 _FogMemParams; // xy = origin, zw = 1 / size
             float _FogMemTexel;   // metres per texel
             float4 _MemPass;      // x = timer decay, y = recent decay, z = timer value when seen, w = 1 on the viewer's storey
+            float4 _MemPass2;     // x = reveal step (dt / reveal time)
             float4 vert(uint id : SV_VertexID) : SV_POSITION
             {
                 float2 p = float2((id << 1) & 2, id & 2);
@@ -106,6 +107,7 @@ Shader "Hidden/Survival/FogVision"
                 float r = g > 0 ? m.r : 0;
                 g = max(g, 0);
                 float b = max(m.b - _MemPass.y, 0);
+                float a = 0;                                  // a = reveal ramp: 0 -> 1 after coming into sight
                 if (_MemPass.w > 0.5)
                 {
                     float2 xz = _FogMemParams.xy + (px + 0.5) * _FogMemTexel;
@@ -115,8 +117,9 @@ Shader "Hidden/Survival/FogVision"
                     r = max(r, cov);
                     if (cov > 0.5) g = _MemPass.z;
                     b = max(b, s);
+                    a = s > 0.2 ? min(1, m.a + _MemPass2.x) : 0;
                 }
-                return half4(r, g, b, 1);
+                return half4(r, g, b, a);
             }
             ENDHLSL
         }
