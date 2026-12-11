@@ -9,6 +9,8 @@ The full write-up, with screenshots, is the guide "Recreating the URP 3D Sample 
 https://claude.ai/artifact/DKNY2D4s5Gk3ouTdyPJnew. The numbers you need are in
 [reference.md](reference.md); read it before changing any value.
 
+For the finished, user-approved office look to copy onto a new map (post stack, day/night, flashlight), use the `map-look` skill.
+
 ## What already exists (read before editing)
 
 | File | What it does |
