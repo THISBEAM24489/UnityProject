@@ -141,6 +141,8 @@ namespace Survival.EditorTools
                 // the same distance itself, stopping at walls.
                 bool inPlace = n == "player_grabbed_bitten" || n == "player_hit_rifle";
                 c.lockRootPositionXZ = inPlace; c.keepOriginalPositionXZ = inPlace;
+                // The wall-hit clip's 1.5 m stumble stays root motion, which PlayerAnimator throws away while the
+                // player is pinned to the wall: baked into the pose instead, the body would lunge off the wall.
                 c.loopTime = c.loopPose = n == "player_wall_slump_dazed";
                 mi.clipAnimations = new[] { c };
                 mi.SaveAndReimport();

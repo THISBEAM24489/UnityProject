@@ -38,8 +38,8 @@ namespace Survival.Player
         public float knockbackTime = 0.8f;
         [Tooltip("Seconds input stays locked by a stagger in open space.")]
         public float staggerLockTime = 1.1f;
-        [Tooltip("Seconds input stays locked after slamming into a wall.")]
-        public float wallImpactLockTime = 0.9f;
+        [Tooltip("Seconds to slide the player's back flush against the obstacle it hit.")]
+        public float wallSnapTime = 0.1f;
         [Tooltip("Seconds slumped against the wall, dazed, after a hard hit.")]
         public float dazedTime = 1.5f;
         [Tooltip("Seconds to blend from the slump back up to standing.")]
@@ -67,10 +67,13 @@ namespace Survival.Player
         /// <summary>The player was knocked into an obstacle (contact point). Hook a thud sound here.</summary>
         public event Action<Vector3> WallHit;
 
-        enum Knock { None = 0, Stagger = 1, Impact = 2, Slump = 3 }
+        // Recover: the animator is blending back to standing; input stays locked until it is there.
+        enum Knock { None = 0, Stagger = 1, Impact = 2, Slump = 3, Recover = 4 }
         Knock _kb;
         float _kbT, _kbDist, _kbDone;
         bool _kbHard, _grabHurt;
+        Vector3 _snapFrom, _snapTo;
+        Quaternion _snapRotFrom, _snapRot;
         /// <summary>Being knocked back, against a wall, or slumped (input locked).</summary>
         public bool IsKnockedBack => _kb != Knock.None;
         public bool IsSlumped => _kb == Knock.Slump;
@@ -217,7 +220,7 @@ namespace Survival.Player
         {
             _kb = k;
             _kbT = 0f;
-            if (_anim) _anim.SetInteger(KnockId, (int)k);
+            if (_anim) _anim.SetInteger(KnockId, k == Knock.Recover ? 0 : (int)k);
         }
 
         void UpdateKnockback(float dt)
@@ -246,10 +249,18 @@ namespace Survival.Player
                     break;
                 }
                 case Knock.Impact:
-                    if (_kbT >= wallImpactLockTime) EndKnockback(0.25f);
+                    UpdateSnap();
+                    // Control only comes back once the whole wall-hit clip has played.
+                    if (_anim ? StateDone(ImpactState) || _kbT > 4f : _kbT >= 1.7f) SetKnock(Knock.Recover);
                     break;
                 case Knock.Slump:
-                    if (_kbT >= dazedTime) EndKnockback(getUpTime);
+                    UpdateSnap();
+                    if (_kbT >= dazedTime) SetKnock(Knock.Recover);
+                    break;
+                case Knock.Recover:
+                    // ...and the blend back to standing has finished.
+                    if (!_anim || _kbT > 2f || (_kbT > 0.05f && !_anim.IsInTransition(0) && _anim.GetCurrentAnimatorStateInfo(0).tagHash != KnockbackTag))
+                        EndKnockback(0f);
                     break;
             }
         }
@@ -268,21 +279,59 @@ namespace Survival.Player
             for (int i = 0; i < n; i++)
             {
                 var h = Hits[i];
-                if (h.distance <= 0f || h.collider.transform.root == transform.root) continue;
+                if (h.collider.transform.root == transform.root) continue;
                 if (h.collider.GetComponentInParent<ZombieAI>()) continue;
                 var door = h.collider.GetComponentInParent<Door>();
                 if (door && door.IsOpen) continue;
+                if (h.distance <= 0f)
+                {
+                    // Already touching it (the controller's skin stopped the slide): the cast reports no contact
+                    // point, so take the obstacle's nearest point, or assume the player is flush with it.
+                    Vector3 o = transform.position + Vector3.up * (_cc.center.y);
+                    Vector3 p = o + _knockDir * (_cc.radius + _cc.skinWidth);
+                    if (h.collider is BoxCollider || h.collider is SphereCollider || h.collider is CapsuleCollider
+                        || (h.collider is MeshCollider mc && mc.convex))
+                        p = h.collider.ClosestPoint(o);
+                    Vector3 n2 = Flat(o - p);
+                    h.point = p;
+                    h.normal = n2.sqrMagnitude > 1e-4f ? n2.normalized : -_knockDir;
+                    h.distance = 0f;
+                }
                 if (Vector3.Dot(h.normal, _knockDir) > -0.2f) continue; // grazing, not facing the push
                 if (h.distance < nearest) { nearest = h.distance; best = h; }
             }
             return nearest < float.MaxValue;
         }
 
+        static readonly int ImpactState = Animator.StringToHash("WallImpact");
+        static readonly int KnockbackTag = Animator.StringToHash("Knockback");
+
+        bool StateDone(int state)
+        {
+            var st = _anim.GetCurrentAnimatorStateInfo(0);
+            return st.shortNameHash == state && !_anim.IsInTransition(0) && st.normalizedTime >= 0.97f;
+        }
+
+        void UpdateSnap()
+        {
+            if (!_pc || _kbT > wallSnapTime + Time.deltaTime) return;
+            float k = wallSnapTime > 0f ? Mathf.Clamp01(_kbT / wallSnapTime) : 1f;
+            Vector3 want = Vector3.Lerp(_snapFrom, _snapTo, k);
+            _pc.Push(Flat(want - transform.position));
+            transform.rotation = Quaternion.Slerp(_snapRotFrom, _snapRot, k);
+        }
+
         void HitWall(RaycastHit hit)
         {
-            // Back flush to the surface: face straight out of it.
+            // Back flush to the surface: the capsule's edge on the obstacle's plane, facing straight out of it.
             Vector3 away = Flat(hit.normal);
-            if (away.sqrMagnitude > 1e-4f) transform.rotation = Quaternion.LookRotation(away.normalized);
+            away = away.sqrMagnitude > 1e-4f ? away.normalized : -_knockDir;
+            float gap = Vector3.Dot(Flat(transform.position - hit.point), away);
+            float want = (_cc ? _cc.radius + _cc.skinWidth : 0.3f) + 0.01f;
+            _snapFrom = transform.position;
+            _snapTo = transform.position + away * (want - gap);
+            _snapRotFrom = transform.rotation;
+            _snapRot = Quaternion.LookRotation(away);
             if (_shake) _shake.Shake(wallShake, 0.3f);
             WallHit?.Invoke(hit.point);
             SetKnock(_kbHard ? Knock.Slump : Knock.Impact);
