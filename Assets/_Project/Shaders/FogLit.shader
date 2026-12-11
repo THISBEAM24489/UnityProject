@@ -19,7 +19,10 @@ Shader "Survival/FogLit"
         _BaseMap ("Texture (Synty atlas; white = flat colour)", 2D) = "white" {}
         [Toggle] _NoCut ("Never fade", Float) = 0
         [Toggle] _NoOutline ("No wall-top outline (props)", Float) = 0
-        _Smoothness ("Smoothness (reflections, sun highlight)", Range(0, 1)) = 0.1
+        _Smoothness ("Smoothness", Range(0, 1)) = 0.1
+        _Metallic ("Metallic", Range(0, 1)) = 0
+        [Normal] _BumpMap ("Normal map", 2D) = "bump" {}
+        _BumpScale ("Normal strength", Float) = 1
         [HideInInspector] _Fade ("Occluder fade", Range(0, 1)) = 0
         [HideInInspector] _Dissolve ("Storey dissolve", Range(0, 1)) = 0
         [HideInInspector] _FogOverride ("Building exterior fog (-1 = per pixel)", Float) = -1
@@ -44,6 +47,8 @@ Shader "Survival/FogLit"
             float _NoCut;
             float _NoOutline;
             float _Smoothness;
+            float _Metallic;
+            float _BumpScale;
             float _Fade;         // 0..1, set per renderer by OccluderFader when it hides the player
             float _Dissolve;     // 0..1, set per renderer by LevelVisibility when a storey or roof is cut away
             float _FogOverride;  // >= 0: whole-building exterior value from BuildingExterior (1 lit, 0.3 remembered, 0 dark)
@@ -140,7 +145,7 @@ Shader "Survival/FogLit"
                 return los * max(cone, max(peri, near));
             }
 
-            struct Attributes { float4 positionOS : POSITION; float3 normalOS : NORMAL; float2 uv : TEXCOORD0; float2 lmUV : TEXCOORD1; };
+            struct Attributes { float4 positionOS : POSITION; float3 normalOS : NORMAL; float4 tangentOS : TANGENT; float2 uv : TEXCOORD0; float2 lmUV : TEXCOORD1; };
             struct Varyings
             {
                 float4 positionCS : SV_POSITION;
@@ -150,8 +155,10 @@ Shader "Survival/FogLit"
                 float3 scaleOS    : TEXCOORD3;
                 float2 uv         : TEXCOORD4;
                 float2 lmUV       : TEXCOORD5;   // baked lightmap (static walls, floors, roofs, ground)
+                float4 tangentWS  : TEXCOORD6;   // xyz tangent, w sign (normal maps)
             };
             TEXTURE2D(_BaseMap); SAMPLER(sampler_BaseMap);
+            TEXTURE2D(_BumpMap); SAMPLER(sampler_BumpMap);
 
             Varyings vert(Attributes i)
             {
@@ -160,6 +167,7 @@ Shader "Survival/FogLit"
                 o.positionCS = p.positionCS;
                 o.positionWS = p.positionWS;
                 o.normalWS = TransformObjectToWorldNormal(i.normalOS);
+                o.tangentWS = float4(TransformObjectToWorldDir(i.tangentOS.xyz), i.tangentOS.w * GetOddNegativeScale());
                 o.positionOS = i.positionOS.xyz;
                 o.uv = TRANSFORM_TEX(i.uv, _BaseMap);
                 o.lmUV = i.lmUV * unity_LightmapST.xy + unity_LightmapST.zw;
@@ -245,46 +253,39 @@ Shader "Survival/FogLit"
                 half3 albedo = SAMPLE_TEXTURE2D(_BaseMap, sampler_BaseMap, i.uv).rgb * _BaseColor.rgb;
                 half3 refLit = albedo * (0.35 + 0.75 * ndlRef * ndlRef);
 
-                // Real lighting: sky ambient + sun (with shadows) + room lights (with local shadows).
+                // Real lighting: URP's physically based model (the same BRDF as URP Lit): sun with
+                // shadows, room lights with local shadows, baked lightmap or light probes for bounce
+                // light, reflection probes, SSAO. Normal maps bend the shading normal only; the fog
+                // below keeps using the geometric normal n.
                 float2 screenUV = GetNormalizedScreenSpaceUV(i.positionCS);
-                half aoDirect = 1, aoIndirect = 1;
-                #if defined(_SCREEN_SPACE_OCCLUSION)
-                AmbientOcclusionFactor ao = GetScreenSpaceAmbientOcclusion(screenUV);
-                aoDirect = ao.directAmbientOcclusion; aoIndirect = ao.indirectAmbientOcclusion;
-                #endif
-                half ndl = saturate(dot(n, light.direction));
-                // Indirect light: baked lightmap (bounced sun, sky and room light) on static surfaces,
-                // light probes (SH) on props and moving things.
-                #if defined(LIGHTMAP_ON)
-                half3 gi = SampleLightmap(i.lmUV, float2(0, 0), n);
-                #else
-                half3 gi = SampleSH(n);
-                #endif
-                half3 incoming = gi * aoIndirect
-                               + light.color * (ndl * light.shadowAttenuation * light.distanceAttenuation * aoDirect);
-                #if defined(_ADDITIONAL_LIGHTS) || defined(_FORWARD_PLUS)
+                half3 normalTS = UnpackNormalScale(SAMPLE_TEXTURE2D(_BumpMap, sampler_BumpMap, i.uv), _BumpScale);
+                float sgn = i.tangentWS.w;
+                half3 bitangent = sgn * cross(n, i.tangentWS.xyz);
+                half3 nLit = normalize(TransformTangentToWorld(normalTS, half3x3(i.tangentWS.xyz, bitangent, n)));
+                if (!all(isfinite(nLit))) nLit = n;
+
                 InputData inputData = (InputData)0;
                 inputData.positionWS = i.positionWS;
+                inputData.positionCS = i.positionCS;
+                inputData.normalWS = nLit;
+                inputData.viewDirectionWS = GetWorldSpaceNormalizeViewDir(i.positionWS);
+                inputData.shadowCoord = TransformWorldToShadowCoord(i.positionWS);
                 inputData.normalizedScreenSpaceUV = screenUV;
-                uint lightCount = GetAdditionalLightsCount();
-                LIGHT_LOOP_BEGIN(lightCount)
-                    Light l = GetAdditionalLight(lightIndex, i.positionWS, half4(1, 1, 1, 1));
-                    incoming += l.color * (l.distanceAttenuation * l.shadowAttenuation * saturate(dot(n, l.direction)) * aoDirect);
-                LIGHT_LOOP_END
+                inputData.shadowMask = half4(1, 1, 1, 1);
+                #if defined(LIGHTMAP_ON)
+                inputData.bakedGI = SampleLightmap(i.lmUV, float2(0, 0), nLit);
+                #else
+                inputData.bakedGI = SampleSH(nLit);
                 #endif
-                half3 lit = albedo * incoming;
-                // Reflections (reflection probes) and a soft sun highlight, scaled by smoothness.
-                if (_Smoothness > 0.001)
-                {
-                    half3 v = GetWorldSpaceNormalizeViewDir(i.positionWS);
-                    half nv = saturate(dot(n, v));
-                    half fres = 0.04 + 0.96 * pow(1 - nv, 5);
-                    half3 env = GlossyEnvironmentReflection(reflect(-v, n), i.positionWS, 1 - _Smoothness, aoIndirect, screenUV);
-                    lit += env * fres * _Smoothness;
-                    half3 h = normalize(light.direction + v);
-                    half specPow = exp2(10 * _Smoothness + 1);
-                    lit += light.color * (pow(saturate(dot(n, h)), specPow) * ndl * light.shadowAttenuation * _Smoothness * 0.25);
-                }
+
+                SurfaceData surface = (SurfaceData)0;
+                surface.albedo = albedo;
+                surface.metallic = _Metallic;
+                surface.smoothness = _Smoothness;
+                surface.normalTS = normalTS;
+                surface.occlusion = 1;
+                surface.alpha = 1;
+                half3 lit = UniversalFragmentPBR(inputData, surface).rgb;
 
                 if (_FogEnabled > 0.5 && _FogIgnore < 0.5)
                 {

@@ -462,6 +462,12 @@ namespace Survival.EditorTools
             m.SetTexture("_BaseMap", tex ? tex : Texture2D.whiteTexture);
             m.SetFloat("_NoOutline", 1f);
             m.SetFloat("_Smoothness", 0.15f);
+            // Synty's normal map (same UV layout as the colour atlas): surface detail on wood, fabric, siding.
+            Texture nrm = null;
+            foreach (var prop in new[] { "_Normal_Map", "_BumpMap", "_NormalMap" })
+                if (src.HasProperty(prop) && src.GetTexture(prop)) { nrm = src.GetTexture(prop); break; }
+            m.SetTexture("_BumpMap", nrm);
+            m.SetFloat("_BumpScale", 1f);
             // Synty atlases are bright and saturated; a light grey tint keeps them in the same range as the greybox.
             m.SetColor("_BaseColor", tex ? new Color(0.92f, 0.92f, 0.92f, 1f) : new Color(tint.r, tint.g, tint.b, 1f));
             EditorUtility.SetDirty(m);
