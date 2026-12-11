@@ -77,9 +77,9 @@ namespace Survival.EditorTools
             _door = Mat("Door", shader, new Color(0.42f, 0.3f, 0.2f));
             _enemy = Mat("DummyEnemy", shader, new Color(0.9f, 0.2f, 0.18f));
             // Rim lights so characters stand out against any fog style.
-            _player.SetColor("_RimColor", new Color(0.75f, 0.9f, 1f, 1.1f));
+            _player.SetColor("_RimColor", new Color(0.75f, 0.9f, 1f, 0f));   // rim highlight off (user, 2026-12-11)
             _player.SetFloat("_FogIgnore", 1f); _enemy.SetFloat("_FogIgnore", 1f);
-            _enemy.SetColor("_RimColor", new Color(1f, 0.8f, 0.7f, 0.9f));
+            _enemy.SetColor("_RimColor", new Color(1f, 0.8f, 0.7f, 0f));
             _ghost = GhostMat();
             _loot = Mat("Loot", shader, new Color(1f, 0.78f, 0.15f));
             // Smoothness: polished floors and tiles reflect the room probes; walls and grass stay matte.
