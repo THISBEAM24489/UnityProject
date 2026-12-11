@@ -86,7 +86,9 @@ namespace Survival.EditorTools
             fl.type = LightType.Spot; fl.lightmapBakeType = LightmapBakeType.Realtime;
             fl.useColorTemperature = true; fl.colorTemperature = 6500f; fl.color = Color.white;
             fl.intensity = 90f; fl.range = 14f; fl.spotAngle = 60f; fl.innerSpotAngle = 26f;
-            fl.shadows = LightShadows.Soft; fl.shadowStrength = 0.9f; fl.shadowNearPlane = 0.3f;
+            fl.shadows = LightShadows.Soft; fl.shadowStrength = 0.9f;
+            // Small near plane and biases: the light often sits right next to a thin wall, and larger values let it leak through.
+            fl.shadowNearPlane = 0.05f; fl.shadowBias = 0.02f; fl.shadowNormalBias = 0.05f;
             var ld = fl.gameObject.AddComponent<UniversalAdditionalLightData>();
             ld.softShadowQuality = SoftShadowQuality.High;
             fl.gameObject.AddComponent<Flashlight>();

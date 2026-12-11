@@ -21,6 +21,8 @@ namespace Survival.World
         [Tooltip("Slab only: how much the far end spreads.")]
         public float slabSpread = 1.3f;
         [Range(0f, 2f)] public float intensity = 0.35f;
+        [Tooltip("Cone only: stop the beam at the first wall, door or floor it hits, so it never shows through walls.")]
+        public bool stopAtGeometry = true;
 
         MeshRenderer _renderer;
         MaterialPropertyBlock _block;
@@ -43,6 +45,7 @@ namespace Survival.World
             if (!on) return;
 
             float len = length > 0f ? length : source.range;
+            if (shape == Shape.Cone && stopAtGeometry) len = ClipToGeometry(len);
             float angle = shape == Shape.Cone ? source.spotAngle : 0f;
             if (!Mathf.Approximately(angle, _builtAngle) || !Mathf.Approximately(len, _builtLength))
             {
@@ -55,6 +58,19 @@ namespace Survival.World
             c.a = 1f;
             _block.SetColor(ColorId, c * intensity * LightBeamSettings.Strength);
             _renderer.SetPropertyBlock(_block);
+        }
+
+        static readonly RaycastHit[] Hits = new RaycastHit[16];
+
+        /// <summary>Distance to the first solid surface along the beam (ignoring the light's own carrier), rounded so the mesh isn't rebuilt every frame.</summary>
+        float ClipToGeometry(float maxLen)
+        {
+            var root = source.transform.root;
+            int n = Physics.RaycastNonAlloc(transform.position, transform.forward, Hits, maxLen, ~0, QueryTriggerInteraction.Ignore);
+            float best = maxLen;
+            for (int i = 0; i < n; i++)
+                if (Hits[i].distance < best && Hits[i].collider.transform.root != root) best = Hits[i].distance;
+            return Mathf.Max(0.1f, Mathf.Ceil(best * 20f) / 20f);
         }
 
         // UV.y runs 0 at the source to 1 at the end; UV.x runs around the cone (for edge fade we use normals in the shader).
