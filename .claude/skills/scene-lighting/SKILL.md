@@ -16,6 +16,7 @@ https://claude.ai/artifact/DKNY2D4s5Gk3ouTdyPJnew. The numbers you need are in
 | `Assets/_Project/Editor/BakedLightingSetup.cs` | `Setup(...)` builds the lighting settings asset, sun, sky, ceiling panel and window area lights, static flags, light probes and reflection probes. `Bake()` bakes and saves. Menu: **Survival > Bake Demo Lighting** |
 | `Assets/_Project/Editor/InteriorDemoBuilder.cs` | Builds the InteriorTest scene, the iso camera, and the indoor volume (`IndoorGrade`). Menu: **Survival > Build Interior Test Scene** |
 | `Assets/_Project/Shaders/FogLit.shader` | Our lit shader: URP PBR, normal maps, lightmaps and shadowmask, plus the fog-of-war. Every lighting change must still look right through it |
+| `Assets/_Project/Editor/OfficeRelight.cs` | The recipe applied to OfficeLightTest: finds rooms by flood fill over floor tiles, adds ceiling, window, lamp and screen lights, probes and a volume per room, then bakes with roof and ceiling present and hides them. Menus: **Survival > Office > Relight (sample recipe)** and **Bake lighting**. Reuse its room finder for new Synty levels |
 | `Assets/_Project/Settings/DemoLighting.lighting` | Lighting settings asset written by `Setup` |
 | `Assets/_Project/Settings/IndoorGrade.asset`, `LookGrade.asset` | Indoor local volume profile and global grade |
 | `Assets/_Project/Scenes/InteriorTest.unity` | Main test level. `OfficeLightTest.unity` uses gitignored Synty assets |
