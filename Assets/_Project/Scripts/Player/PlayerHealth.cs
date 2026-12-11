@@ -27,7 +27,13 @@ namespace Survival.Player
         [Tooltip("Seconds to pull the player into place.")]
         public float snapTime = 0.15f;
         [Tooltip("Knockback distance when the zombie lets go or the player breaks free.")]
-        public float releaseKnockback = 1f;
+        public float releaseKnockback = 1.2f;
+        [Tooltip("Push from a swipe or punch. In the open it is a short slide (the player keeps control); an obstacle within reach behind means the wall hit.")]
+        public float hitShove = 0.4f;
+        [Tooltip("Seconds the swipe/punch slide takes.")]
+        public float hitShoveTime = 0.15f;
+        [Tooltip("Temporary: log each knockback (what was behind the player, which reaction played) to the Console.")]
+        public bool logKnockback = true;
         [Tooltip("Mashing the break-free key escapes the grab early.")]
         public bool breakFreeEnabled = true;
         [Tooltip("Presses needed to break free.")]
@@ -72,6 +78,8 @@ namespace Survival.Player
         Knock _kb;
         float _kbT, _kbDist, _kbDone;
         bool _kbHard, _grabHurt;
+        float _shoveLeft, _shoveSpeed;
+        Vector3 _shoveDir;
         Vector3 _snapFrom, _snapTo;
         Quaternion _snapRotFrom, _snapRot;
         /// <summary>Being knocked back, against a wall, or slumped (input locked).</summary>
@@ -169,6 +177,7 @@ namespace Survival.Player
             float dt = Time.deltaTime;
             if (IsGrabbed) UpdateGrab(dt);
             if (_kb != Knock.None) UpdateKnockback(dt);
+            else if (_shoveLeft > 0f) UpdateShove(dt);
             if (IsDead && autoRestartDelay > 0f && (_deadTime += dt) > autoRestartDelay) Restart();
         }
 
@@ -201,9 +210,51 @@ namespace Survival.Player
         /// input locked. Hitting an obstacle stops it flush against the surface with the wall-impact clip, or, when
         /// <paramref name="hard"/>, a dazed slump down the wall for <see cref="dazedTime"/>.
         /// </summary>
+        /// <summary>
+        /// A swipe or punch pushes the player <see cref="hitShove"/> away from <paramref name="from"/>. In the open it is
+        /// a short slide and the player keeps control; with an obstacle within reach behind, the player snaps against
+        /// it and plays the wall hit (the dazed slump at low health).
+        /// </summary>
+        public void Shove(Vector3 from)
+        {
+            if (IsDead || IsGrabbed || IsKnockedBack || hitShove <= 0f) return;
+            Vector3 dir = Flat(transform.position - from);
+            if (dir.sqrMagnitude < 1e-4f) dir = -transform.forward;
+            _knockDir = dir.normalized;
+            _kbHard = Current <= hardHitHealth;
+            if (SweepObstacle(hitShove, out var hit))
+            {
+                Log($"shove {hitShove:F2} m: {Describe(hit)} -> wall hit ({(_kbHard ? "slump" : "impact")})");
+                if (_pc) { _pc.Push(_knockDir * Mathf.Max(0f, hit.distance - 0.02f)); _pc.InputLocked = true; }
+                _shoveLeft = 0f;
+                HitWall(hit);
+                return;
+            }
+            Log($"shove {hitShove:F2} m: nothing behind within reach -> slide, keep control");
+            _shoveDir = _knockDir;
+            _shoveLeft = hitShove;
+            _shoveSpeed = hitShove / Mathf.Max(0.01f, hitShoveTime);
+        }
+
+        void UpdateShove(float dt)
+        {
+            float step = Mathf.Min(_shoveLeft, _shoveSpeed * dt);
+            _shoveLeft -= step;
+            if (_pc) _pc.Push(_shoveDir * step);
+        }
+
+        string Describe(RaycastHit h) =>
+            $"{h.collider.name} (layer {LayerMask.LayerToName(h.collider.gameObject.layer)}) at {h.distance:F2} m behind";
+
+        void Log(string msg)
+        {
+            if (logKnockback) Debug.Log($"[Knockback] {msg}  (HP {Current}, pos {transform.position.x:F2},{transform.position.z:F2})", this);
+        }
+
         public void Knockback(Vector3 direction, float distance, bool hard)
         {
             if (IsDead || IsGrabbed) return;
+            _shoveLeft = 0f;
             direction = Flat(direction);
             if (direction.sqrMagnitude < 1e-4f) direction = -transform.forward;
             _knockDir = direction.normalized;
@@ -213,6 +264,12 @@ namespace Survival.Player
             // The stagger clip reels backwards: face away from the push.
             transform.rotation = Quaternion.LookRotation(-_knockDir);
             if (_pc) _pc.InputLocked = true;
+            if (logKnockback)
+            {
+                bool near = SweepObstacle(_kbDist, out var h);
+                Log($"headbutt release {_kbDist:F2} m ({(_kbHard ? "hard" : "soft")}): "
+                    + (near ? Describe(h) + $" -> wall hit ({(_kbHard ? "slump" : "impact")})" : "nothing behind within reach -> stagger"));
+            }
             SetKnock(Knock.Stagger);
         }
 
@@ -333,6 +390,7 @@ namespace Survival.Player
             _snapRotFrom = transform.rotation;
             _snapRot = Quaternion.LookRotation(away);
             if (_shake) _shake.Shake(wallShake, 0.3f);
+            if (_anim) { _anim.ResetTrigger(HitId); _anim.Play("Empty", 1, 0f); } // no upper-body flinch over the wall hit
             WallHit?.Invoke(hit.point);
             SetKnock(_kbHard ? Knock.Slump : Knock.Impact);
         }

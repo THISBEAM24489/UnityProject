@@ -287,6 +287,7 @@ namespace Survival.World
                         {
                             int dmg = attackDamage != null && _attack < attackDamage.Length ? attackDamage[_attack] : 15;
                             if (_health) _health.TakeDamage(dmg, transform.position);
+                            if (_health && !_grabbing) _health.Shove(transform.position); // swipe / punch push the player back
                             AttackLanded?.Invoke(this);
                         }
                     }
