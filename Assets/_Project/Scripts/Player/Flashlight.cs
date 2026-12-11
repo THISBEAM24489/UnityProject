@@ -34,6 +34,14 @@ namespace Survival.Player
         [Tooltip("Tint on top of the temperature.")]
         public Color tint = Color.white;
 
+        [Header("Close dimming")]
+        [Tooltip("Dim the light when it points at something close, so a wall in your face isn't a blown-out white spot.")]
+        public bool closeDimming = true;
+        [Tooltip("Surfaces closer than this get dimmed so they look about as bright as a surface at this distance (metres). Higher = dimmer up close.")]
+        [Range(0.5f, 6f)] public float fullBrightDistance = 1.5f;
+        [Tooltip("How fast the brightness follows (higher = quicker).")]
+        [Range(1f, 30f)] public float dimmingSpeed = 12f;
+
         [Header("Shadows")]
         [Tooltip("1 = walls block all of the light. Below 1, that share of the light passes through walls.")]
         [Range(0f, 1f)] public float shadowStrength = 1f;
@@ -60,6 +68,7 @@ namespace Survival.Player
         LightBeam _beam;
         InputAction _toggle;
         Transform _carrier;
+        float _dim = 1f;
         static readonly RaycastHit[] Hits = new RaycastHit[8];
 
         void Awake()
@@ -85,7 +94,7 @@ namespace Survival.Player
         {
             if (!_light) _light = GetComponent<Light>();
             if (!_light) return;
-            _light.intensity = intensity;
+            _light.intensity = intensity * (Application.isPlaying ? _dim : 1f);
             _light.range = range;
             _light.spotAngle = beamAngle;
             _light.innerSpotAngle = Mathf.Min(innerAngle, beamAngle);
@@ -131,6 +140,25 @@ namespace Survival.Player
                     if (Hits[i].distance > 0f && Hits[i].collider.transform.root != _carrier.root && Hits[i].distance < reach) reach = Hits[i].distance;
             }
             transform.position = chest + (dist > 0.001f ? d / dist * reach : Vector3.zero);
+            UpdateCloseDimming();
+        }
+
+        /// <summary>Light falls off with distance squared, so up close it is far too bright. Scale it so the nearest
+        /// surface in the beam is never lit more than a surface at <see cref="fullBrightDistance"/> would be.</summary>
+        void UpdateCloseDimming()
+        {
+            float target = 1f;
+            if (closeDimming)
+            {
+                float nearest = fullBrightDistance;
+                int n = Physics.RaycastNonAlloc(transform.position, transform.forward, Hits, fullBrightDistance, ~0, QueryTriggerInteraction.Ignore);
+                for (int i = 0; i < n; i++)
+                    if (Hits[i].collider.transform.root != _carrier.root && Hits[i].distance < nearest) nearest = Hits[i].distance;
+                float k = Mathf.Max(nearest, 0.1f) / fullBrightDistance;
+                target = Mathf.Clamp(k * k, 0.03f, 1f);
+            }
+            _dim = Mathf.Lerp(_dim, target, 1f - Mathf.Exp(-dimmingSpeed * Time.deltaTime));
+            _light.intensity = intensity * _dim;
         }
 
         void OnEnable() => _toggle?.Enable();
